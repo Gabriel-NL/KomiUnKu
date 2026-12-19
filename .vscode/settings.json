@@ -1,0 +1,22 @@
+{
+    "files.exclude": {
+        ".gitignore": false,
+        ".git": true,
+        ".gitattributes": true,
+        ".gradle": true,
+        ".idea": true,
+        ".kotlin": true,
+        ".vscode": true,
+        "app": true,
+        "build": true,
+        "Documentation": true,
+        "Temp": true,
+        "gradle": true,
+        "gradlew": true,
+        "gradlew.bat": true,
+        "LICENSE": true,
+        "*.properties": true,
+        "*.gradle.kts": true,
+        "*.code-workspace": true
+    }
+}
