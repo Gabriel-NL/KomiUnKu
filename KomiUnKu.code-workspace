@@ -17,6 +17,10 @@
             "path": "Temp"
         },
         {
+            "name": "Gradle",
+            "path": "app"
+        },
+        {
             "name": "Root",
             "path": "."
         }
