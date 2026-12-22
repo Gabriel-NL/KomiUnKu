@@ -111,8 +111,19 @@ private suspend fun loadMangaCards(context: Context): List<MangaCardData> {
         for (file in files) {
             currentCoroutineContext().ensureActive()
 
+            val mangaName =
+                file.name
+                    ?.substringBeforeLast('.')
+                    ?: "Unknown"
+
+            val mangaID =
+                repository.getOrRegisterManga(
+                    mangaName = mangaName,
+                    fileLocation = file.uri.toString(),
+                )
+
             if (mangas.size >= AppSettings.ALLMANGASDisplayLIMIT) {
-                break
+                continue
             }
 
             try {
@@ -122,14 +133,9 @@ private suspend fun loadMangaCards(context: Context): List<MangaCardData> {
                         file.uri,
                     ) ?: continue
 
-                val mangaName =
-                    file.name
-                        ?.substringBeforeLast('.')
-                        ?: "Unknown"
-
                 mangas.add(
                     MangaCardData(
-                        mangaID = index.toLong(),
+                        mangaID = mangaID,
                         mangaName = mangaName,
                         cover = cover.asImageBitmap(),
                     ),
