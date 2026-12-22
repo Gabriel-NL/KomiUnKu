@@ -1,30 +1,150 @@
 package com.gabriel.komiunku.ui.Screens
 
-import android.net.Uri
-import androidx.compose.foundation.layout.Column
+import android.content.Context
+import android.util.Log
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import com.gabriel.komiunku.ui.Components.DirectoryPicker
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import com.gabriel.komiunku.BackEnd.CBZReader
+import com.gabriel.komiunku.BackEnd.Database.MangaRepository
+import com.gabriel.komiunku.BackEnd.MainFolderManager
+import com.gabriel.komiunku.settings.AppSettings
+import com.gabriel.komiunku.ui.Components.MangaCardData
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 // ========== SCREENS ==========
 
 @Composable
 fun MyMangasScreen() {
-    var selectedDirectory by rememberSaveable {
-        mutableStateOf<Uri?>(null)
+    // ========== STATE ==========
+
+    val context = LocalContext.current
+    val mainFolder = AppSettings.getMainFolder(context)
+
+    var mangas by remember(mainFolder) {
+        mutableStateOf<List<MangaCardData>>(emptyList())
     }
 
-    Column {
-        DirectoryPicker(
-            onDirectorySelectedEvent = { directoryUri ->
-                selectedDirectory = directoryUri
-            }
-        )
+    var isLoading by remember(mainFolder) {
+        mutableStateOf(true)
+    }
 
-        Text(text = selectedDirectory?.toString() ?: "No directory selected")
+    var errorMessage by remember(mainFolder) {
+        mutableStateOf<String?>(null)
+    }
+
+    // ========== INITIALIZATION ==========
+
+    LaunchedEffect(mainFolder) {
+        if (mainFolder != null) {
+            try {
+                mangas = loadMangaCards(context)
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                errorMessage = exception.message
+                    ?: "Unable to load library."
+            } finally {
+                isLoading = false
+            }
+        } else {
+            isLoading = false
+        }
+    }
+
+    // ========== LAYOUT ==========
+
+    when {
+        mainFolder == null -> {
+            Text("Select a main folder in Settings.")
+        }
+
+        isLoading -> {
+            CircularProgressIndicator()
+        }
+
+        errorMessage != null -> {
+            Text(errorMessage.orEmpty())
+        }
+
+        mangas.isEmpty() -> {
+            Text("No readable manga found.")
+        }
+
+        else -> {
+            LibraryScreen(
+                allMangas = mangas,
+            )
+        }
+    }
+}
+
+// ========== QUERIES ==========
+
+private suspend fun loadMangaCards(context: Context): List<MangaCardData> {
+    return withContext(Dispatchers.IO) {
+        val mainFolder =
+            AppSettings.getMainFolder(context)
+                ?: return@withContext emptyList<MangaCardData>()
+
+        val cbzDirectory =
+            MainFolderManager.getOrCreateCBZDirectory(
+                context,
+                mainFolder,
+            )
+
+        val files =
+            MainFolderManager.findCBZFiles(
+                cbzDirectory,
+            )
+
+        val mangas = mutableListOf<MangaCardData>()
+
+        val repository = MangaRepository(context)
+
+        for (file in files) {
+            currentCoroutineContext().ensureActive()
+
+            if (mangas.size >= AppSettings.ALLMANGASDisplayLIMIT) {
+                break
+            }
+
+            try {
+                val cover =
+                    CBZReader.getCover(
+                        context,
+                        file.uri,
+                    ) ?: continue
+
+                val mangaName =
+                    file.name
+                        ?.substringBeforeLast('.')
+                        ?: "Unknown"
+
+                mangas.add(
+                    MangaCardData(
+                        mangaID = index.toLong(),
+                        mangaName = mangaName,
+                        cover = cover.asImageBitmap(),
+                    ),
+                )
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Log.w(
+                    "MyMangasScreen",
+                    "Unable to load ${file.name}",
+                    exception,
+                )
+            }
+        }
+
+        mangas
     }
 }

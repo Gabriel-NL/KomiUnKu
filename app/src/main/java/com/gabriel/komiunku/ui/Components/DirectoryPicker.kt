@@ -12,29 +12,29 @@ import androidx.compose.ui.platform.LocalContext
 // ========== COMPONENTS ==========
 
 @Composable
-fun DirectoryPicker(
-    onDirectorySelectedEvent: (Uri) -> Unit
-) {
+fun DirectoryPicker(onDirectorySelectedEvent: (Uri) -> Unit) {
     val context = LocalContext.current
 
-    val directoryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { directoryUri ->
+    val directoryLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocumentTree(),
+        ) { directoryUri ->
 
-        if (directoryUri != null) {
-            context.contentResolver.takePersistableUriPermission(
-                directoryUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
+            if (directoryUri != null) {
+                context.contentResolver.takePersistableUriPermission(
+                    directoryUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
 
-            onDirectorySelectedEvent(directoryUri)
+                onDirectorySelectedEvent(directoryUri)
+            }
         }
-    }
 
     Button(
         onClick = {
             directoryLauncher.launch(null)
-        }
+        },
     ) {
         Text("Select directory")
     }
