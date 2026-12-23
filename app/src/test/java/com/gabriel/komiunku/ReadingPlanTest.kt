@@ -9,6 +9,52 @@ import org.junit.Test
 // ========== TESTS ==========
 
 class ReadingPlanTest {
+    @Test
+    fun alternativeNamesPreserveSpellingAndIgnoreBlanksDuplicatesAndNestedNames() {
+        fun parse(names: String): Set<String> {
+            val xml = """
+                <ComicInfo>
+                    $names
+                    <Chapters>
+                        <Chapter ID="1" Number="1" File="a.cbz">
+                            <AlternativeNames><Name>Chapter only</Name></AlternativeNames>
+                        </Chapter>
+                    </Chapters>
+                </ComicInfo>
+            """
+            return requireNotNull(ComicLibrary.parse(xml, mapOf("a.cbz" to "a"))).alternativeNames
+        }
+        assertTrue(parse("").isEmpty())
+        val names = parse(
+            """
+            <AlternativeNames>
+                <Name>  A &amp; B </Name><Name>A &amp; B</Name><Name> </Name>
+                <Name>進撃の巨人</Name><Name>Ataque dos Titãs</Name>
+                <Other><Name>Unrelated</Name></Other>
+            </AlternativeNames>
+            """,
+        )
+        assertEquals(setOf("A & B", "進撃の巨人", "Ataque dos Titãs"), names)
+    }
+
+    @Test
+    fun readsOnlyMangaSummaryAndTreatsBlankTextAsMissing() {
+        fun description(summary: String): String? {
+            val xml = """
+                <ComicInfo>
+                    <Chapters>
+                        <Chapter ID="1" Number="1" File="a.cbz"><Summary>Chapter only</Summary></Chapter>
+                    </Chapters>
+                    $summary
+                </ComicInfo>
+            """
+            return requireNotNull(ComicLibrary.parse(xml, mapOf("a.cbz" to "a"))).description
+        }
+        assertEquals("A & B\nSecond line", description("<Summary>  A &amp; B\nSecond line  </Summary>"))
+        assertNull(description("<Summary>   </Summary>"))
+        assertNull(description(""))
+    }
+
     private val chapters = (1..134).map { ChapterData(it, "file-$it", it <= 4) }
     private val plan = ReadingPlan(chapters, 2, 17)
 
@@ -66,5 +112,30 @@ class ReadingPlanTest {
         val finished = ReadingPlan(chapters.take(4), 5, 1)
         assertNull(finished.lastUnread)
         assertNull(finished.resume)
+    }
+
+    @Test
+    fun chapterDigestUsesPageBoundariesAndIgnoresMetadata() {
+        val file = java.io.File.createTempFile("chapter", ".cbz")
+        try {
+            fun digest(first: String, second: String, metadata: String): String {
+                java.util.zip.ZipOutputStream(file.outputStream()).use { zip ->
+                    for ((name, value) in listOf("a.jpg" to first, "b.jpg" to second, "ComicInfo.xml" to metadata)) {
+                        zip.putNextEntry(java.util.zip.ZipEntry(name))
+                        zip.write(value.encodeToByteArray())
+                        zip.closeEntry()
+                    }
+                }
+                return java.util.zip.ZipFile(file).use {
+                    com.gabriel.komiunku.BackEnd.ChapterHash.calculate(it)
+                }
+            }
+            val expected = digest("ab", "c", "old")
+            assertEquals(expected, digest("ab", "c", "new"))
+            org.junit.Assert.assertNotEquals(expected, digest("a", "bc", "old"))
+            org.junit.Assert.assertNotEquals(expected, digest("c", "ab", "old"))
+        } finally {
+            file.delete()
+        }
     }
 }

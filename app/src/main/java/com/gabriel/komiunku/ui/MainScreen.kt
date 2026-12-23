@@ -30,6 +30,7 @@ fun MainScreen() {
     var detailsOrigin by rememberSaveable {
         mutableStateOf<SubScreen?>(null)
     }
+    var previous by rememberSaveable { mutableStateOf(longArrayOf()) }
     val screenStates = rememberSaveableStateHolder()
     val openDetails: (Long) -> Unit = { mangaID ->
         detailsOrigin = currentSubScreen
@@ -75,14 +76,25 @@ fun MainScreen() {
                     val mangaID = selectedMangaID
 
                     if (mangaID != null) {
-                        MangaDetailsScreen(
-                            mangaID = mangaID,
-                            onBackClickEvent = {
-                                currentSubScreen = detailsOrigin
-                                detailsOrigin = null
-                                selectedMangaID = null
-                            },
-                        )
+                        key(mangaID) {
+                            MangaDetailsScreen(
+                                mangaID = mangaID,
+                                onSuggestion = { next ->
+                                    previous = previous + mangaID
+                                    selectedMangaID = next
+                                },
+                                onBackClickEvent = {
+                                    if (previous.isNotEmpty()) {
+                                        selectedMangaID = previous.last()
+                                        previous = previous.copyOf(previous.size - 1)
+                                    } else {
+                                        currentSubScreen = detailsOrigin
+                                        detailsOrigin = null
+                                        selectedMangaID = null
+                                    }
+                                },
+                            )
+                        }
                     } else {
                         Text("No manga selected.")
                     }

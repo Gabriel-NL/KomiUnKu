@@ -20,7 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.gabriel.komiunku.settings.AppSettings
+import com.gabriel.komiunku.ui.Components.RefreshSurface
+import com.gabriel.komiunku.ui.Components.RefreshMessage
 import com.gabriel.komiunku.ui.Components.mangaGridItems
 import com.gabriel.komiunku.ui.Components.MangaCardData
 import com.gabriel.komiunku.ui.Components.MangaRow
@@ -45,44 +46,48 @@ fun LibraryScreen(
 
     LaunchedEffect(Unit) {
         libraryViewModel.loadLibrary(context)
-    }
-
-    LaunchedEffect(libraryState.catalogue) {
-        libraryViewModel.refreshReadingHistory(context.applicationContext)
+        if (!libraryState.isLoading && !libraryState.isRefreshing) {
+            libraryViewModel.refreshReadingHistory(context.applicationContext)
+        }
     }
 
     // ========== LAYOUT ==========
 
-    when {
-        libraryState.isLoading -> {
-            CircularProgressIndicator()
-        }
-
-        !libraryState.hasMainFolder -> {
-            Text("Select a main folder in Settings.")
-        }
-
-        libraryState.errorMessage != null -> {
-            Text(libraryState.errorMessage.orEmpty())
-        }
-
-        libraryState.mangas.isEmpty() -> {
-            Text("No readable manga found.")
-        }
-
-        else -> {
-            LibraryContent(
-                continueReading = libraryState.continueReading,
-                allMangas = libraryState.mangas,
-                onViewAllClickEvent = onViewAllClickEvent,
-                onMangaCardClickEvent = onMangaCardClickEvent,
-            )
+    if (!libraryState.hasMainFolder) {
+        Text("Select a main folder in Settings.")
+        return
+    }
+    RefreshSurface(
+        refreshing = libraryState.isRefreshing,
+        enabled = !libraryState.isLoading,
+        onRefresh = { libraryViewModel.loadLibrary(context, forceRefresh = true) },
+    ) {
+        when {
+            libraryState.isLoading && !libraryState.isRefreshing &&
+                libraryState.catalogue.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+            libraryState.mangas.isEmpty() -> {
+                RefreshMessage(libraryState.errorMessage ?: "No manga found. Pull down to scan.")
+            }
+            else -> {
+                LibraryContent(
+                    error = libraryState.errorMessage,
+                    continueReading = libraryState.continueReading,
+                    allMangas = libraryState.mangas,
+                    onViewAllClickEvent = onViewAllClickEvent,
+                    onMangaCardClickEvent = onMangaCardClickEvent,
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun LibraryContent(
+    error: String?,
     continueReading: List<MangaCardData>,
     allMangas: List<MangaCardData> = emptyList(),
     onViewAllClickEvent: () -> Unit = {},
@@ -94,6 +99,11 @@ private fun LibraryContent(
         contentPadding = LibraryStyle.padding,
         verticalArrangement = LibraryStyle.spacing,
     ) {
+        if (error != null) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Text(error)
+            }
+        }
         item(
             span = { GridItemSpan(maxLineSpan) },
         ) {
@@ -150,7 +160,7 @@ private fun LazyGridScope.allMangasSection(
     }
 
     mangaGridItems(
-        mangas = mangas.take(AppSettings.ALLMANGASDisplayLIMIT),
+        mangas = mangas,
         onMangaCardClickEvent = onMangaCardClickEvent,
     )
 

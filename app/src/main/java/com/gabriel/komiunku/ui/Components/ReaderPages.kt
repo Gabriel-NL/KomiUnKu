@@ -93,12 +93,13 @@ fun ReaderPages(
             }
         }
         ReadingMode.VERTICAL -> {
-            VerticalPager(pager, Modifier.fillMaxSize()) { page(it) }
+            VerticalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page(it) }
         }
         else -> {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
                 reverseLayout = options.mode == ReadingMode.RIGHT_TO_LEFT,
             ) { page(it) }
         }
@@ -116,8 +117,8 @@ private fun ReaderImage(
     onVisible: (Int) -> Unit,
     onTap: (Float) -> Unit,
 ) {
-    var bitmap by remember(name) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(name) { mutableStateOf(false) }
+    var bitmap by remember(archive, name) { mutableStateOf<ImageBitmap?>(null) }
+    var failed by remember(archive, name) { mutableStateOf(false) }
     LaunchedEffect(archive, name) {
         try {
             bitmap = withContext(Dispatchers.IO) {

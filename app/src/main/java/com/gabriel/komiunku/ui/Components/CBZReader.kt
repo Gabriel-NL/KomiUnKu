@@ -48,36 +48,24 @@ object CBZReader {
                 android.util.Log.w("CBZReader", "Falling back to first chapter", exception)
             }
         }
-        val options = BitmapFactory.Options()
-
-        options.inJustDecodeBounds = true
-
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         decodeFirstImage(context, fileUri, options)
-
-        if (options.outWidth <= 0 || options.outHeight <= 0) {
-            return null
-        }
-
-        options.inSampleSize =
-            calculateSampleSize(
-                options.outWidth,
-                options.outHeight,
-            )
-
+        if (options.outWidth <= 0 || options.outHeight <= 0) { return null }
+        options.inSampleSize = calculateSampleSize(options.outWidth, options.outHeight)
         options.inJustDecodeBounds = false
-
         return decodeFirstImage(context, fileUri, options)
     }
+
+    private fun isPage(entry: ZipEntry): Boolean =
+        !entry.isDirectory && !entry.name.startsWith("__MACOSX/") &&
+            !entry.name.substringAfterLast('/').startsWith(".") &&
+            entry.name.substringAfterLast('.', "").lowercase() in supportedExtensions
 
     fun pages(archive: ZipFile): List<ZipEntry> =
         archive
             .entries()
             .asSequence()
-            .filter { entry ->
-                !entry.isDirectory && !entry.name.startsWith("__MACOSX/") &&
-                    !entry.name.substringAfterLast('/').startsWith(".") &&
-                    entry.name.substringAfterLast('.', "").lowercase() in supportedExtensions
-            }.toList()
+            .filter(::isPage).toList()
 
     fun decodePage(
         archive: ZipFile,
@@ -112,21 +100,10 @@ object CBZReader {
             while (true) {
                 val entry = archive.nextEntry ?: break
 
-                if (entry.isDirectory) {
-                    continue
-                }
-
-                val extension =
-                    entry.name
-                        .substringAfterLast('.', "")
-                        .lowercase()
-
-                if (extension in supportedExtensions) {
-                    return BitmapFactory.decodeStream(
-                        archive,
-                        null,
-                        options,
-                    )
+                if (!isPage(entry)) { continue }
+                val image = BitmapFactory.decodeStream(archive, null, options)
+                if (image != null || (options.inJustDecodeBounds && options.outWidth > 0)) {
+                    return image
                 }
             }
         }
@@ -141,7 +118,7 @@ object CBZReader {
         var sampleSize = 1
 
         while (
-            width / (sampleSize * 2) >= COVER_WIDTH &&
+            width / (sampleSize * 2) >= COVER_WIDTH ||
             height / (sampleSize * 2) >= COVER_HEIGHT
         ) {
             sampleSize *= 2

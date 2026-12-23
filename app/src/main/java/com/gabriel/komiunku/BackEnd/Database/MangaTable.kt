@@ -13,6 +13,8 @@ object MangaTable {
             MangaName TEXT NOT NULL,
             MangaFileLocation TEXT NOT NULL UNIQUE,
             Description TEXT,
+            Author TEXT,
+            Artist TEXT,
             Status INTEGER DEFAULT 0,
             DateLastUpdated INTEGER,
             DateLastOpened INTEGER,

@@ -1,6 +1,10 @@
 package com.gabriel.komiunku.ui.Screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import com.gabriel.komiunku.ui.Components.MangaRow
+import com.gabriel.komiunku.ui.Components.EditInfoDialog
+import com.gabriel.komiunku.BackEnd.PublicationInfo
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +24,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gabriel.komiunku.ui.Components.MangaCardData
+import com.gabriel.komiunku.ui.Components.ManageNamesDialog
+import com.gabriel.komiunku.ui.Components.EditTagsDialog
 import com.gabriel.komiunku.ui.ViewModels.LibraryViewModel
 
 import com.gabriel.komiunku.BackEnd.Database.MangaRepository
@@ -30,7 +36,10 @@ import com.gabriel.komiunku.settings.DisplaySetting
 import com.gabriel.komiunku.ui.Components.ChapterPages
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.gabriel.komiunku.ui.Components.RefreshSurface
+import com.gabriel.komiunku.ui.Components.RefreshMessage
 
 // ========== ENUMS ==========
 
@@ -45,6 +54,7 @@ enum class ChapterSortOrder {
 fun MangaDetailsScreen(
     mangaID: Long,
     onBackClickEvent: () -> Unit,
+    onSuggestion: (Long) -> Unit,
     libraryViewModel: LibraryViewModel = viewModel(),
 ) {
     // ========== STATE ==========
@@ -75,7 +85,63 @@ fun MangaDetailsScreen(
 
     val repository = remember { MangaRepository(context.applicationContext) }
     var plan by remember(mangaID) { mutableStateOf<ReadingPlan?>(null) }
+    var alternativeNames by remember(mangaID) { mutableStateOf(emptyList<String>()) }
+    val scope = rememberCoroutineScope()
+    var showInfo by rememberSaveable { mutableStateOf(false) }
+    var clear by remember { mutableStateOf(false) }
+    var reset by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var pulling by remember(mangaID) { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var anonymous by remember { mutableStateOf(false) }
+    var suggestions by remember { mutableStateOf(emptyList<MangaCardData>()) }
+    LaunchedEffect(libraryState.catalogue, libraryState.tagsByManga, mangaID) {
+        val tags = libraryState.tagsByManga
+        val current = tags[mangaID].orEmpty()
+        val matches = libraryState.catalogue.filter { it.mangaID != mangaID }
+            .map { it to similarity(current, tags[it.mangaID].orEmpty()) }
+            .filter { it.second > 0.0 }
+            .sortedWith(compareByDescending<Pair<com.gabriel.komiunku.ui.ViewModels.MangaCatalogueEntry, Double>> {
+                it.second
+            }.thenBy { it.first.mangaName }.thenBy { it.first.mangaID })
+        suggestions = libraryViewModel.loadPageCards(context, matches.take(10).map { it.first })
+    }
+
     var chapterError by remember(mangaID) { mutableStateOf<String?>(null) }
+
+    fun perform(fromPull: Boolean = false, action: suspend () -> Unit) {
+        if (busy) { return }
+        busy = true
+        pulling = fromPull
+        message = null
+        scope.launch {
+            try {
+                action()
+                plan = withContext(Dispatchers.IO) { repository.getReadingPlan(mangaID) }
+                chapterError = null
+                anonymous = withContext(Dispatchers.IO) { repository.anonymous(mangaID) }
+                libraryViewModel.refreshReadingHistory(context)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                message = failure.message ?: "Unable to update manga."
+            } finally {
+                pulling = false
+                busy = false
+            }
+        }
+    }
+
+    var showTags by remember(mangaID) { mutableStateOf(false) }
+    var savingTags by remember(mangaID) { mutableStateOf(false) }
+    var tagsError by remember(mangaID) { mutableStateOf<String?>(null) }
+    var showNames by remember(mangaID) { mutableStateOf(false) }
+    var savingNames by remember(mangaID) { mutableStateOf(false) }
+    var namesError by remember(mangaID) { mutableStateOf<String?>(null) }
+    val openNames = {
+        namesError = null
+        showNames = true
+    }
     var activeChapter by rememberSaveable(mangaID) { mutableStateOf<Int?>(null) }
     var activePage by rememberSaveable(mangaID) { mutableIntStateOf(1) }
     val chaptersPerPage = remember {
@@ -85,7 +151,13 @@ fun MangaDetailsScreen(
     LaunchedEffect(mangaID, activeChapter == null, entry) {
         if (activeChapter == null || plan == null) {
             try {
-                plan = withContext(Dispatchers.IO) { repository.getReadingPlan(mangaID) }
+                val (readingPlan, names) = withContext(Dispatchers.IO) {
+                    repository.getReadingPlan(mangaID) to repository.getAlternativeNames(mangaID)
+                }
+                anonymous = withContext(Dispatchers.IO) { repository.anonymous(mangaID) }
+                alternativeNames = names
+                chapterError = null
+                plan = readingPlan
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -123,24 +195,171 @@ fun MangaDetailsScreen(
 
     // ========== LAYOUT ==========
 
-    Column(
-        modifier = DetailsStyle.container,
-    ) {
-        DetailsHeader(
-            onBackClickEvent = onBackClickEvent,
-        )
-
-        if (chapterError != null) {
-            Text(chapterError.orEmpty())
-        } else if (manga != null && currentPlan != null) {
-            MangaDetailsContent(manga, currentPlan, chaptersPerPage) { target ->
-                activePage = target.page
-                activeChapter = target.chapter.chapterID
+    if (showInfo && entry != null) {
+        EditInfoDialog(entry.info, entry.description, busy, message, { showInfo = false }) { info, summary ->
+            perform {
+                libraryViewModel.changeInfo(context, mangaID, info, summary)
+                showInfo = false
             }
-        } else if (libraryState.isLoading || loadingCover || currentPlan == null) {
-            CircularProgressIndicator()
-        } else {
-            Text("Manga unavailable.")
+        }
+    }
+    if (clear) {
+        AlertDialog(
+            onDismissRequest = { clear = false },
+            title = { Text("Clear reading history?") },
+            text = {
+                Column {
+                    Text("Remove the saved page and last opened date for this manga.")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(reset, { reset = it })
+                        Text("Also mark all chapters unread")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    clear = false
+                    perform { withContext(Dispatchers.IO) { repository.clearHistory(mangaID, reset) } }
+                }) { Text("Clear") }
+            },
+            dismissButton = { TextButton({ clear = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showTags && manga != null) {
+        val availableTags = remember(libraryState.catalogue, libraryState.tagsByManga) {
+            libraryState.catalogue.flatMapTo(mutableSetOf<String>()) {
+                libraryState.tagsByManga[it.mangaID].orEmpty()
+            }
+        }
+        EditTagsDialog(
+            currentTags = libraryState.tagsByManga[mangaID].orEmpty(),
+            availableTags = availableTags,
+            isSaving = savingTags,
+            errorMessage = tagsError,
+            onDismissEvent = { showTags = false },
+            onSaveTagsEvent = { tags ->
+                savingTags = true
+                tagsError = null
+                scope.launch {
+                    try {
+                        libraryViewModel.changeMangaTags(context, mangaID, tags)
+                        showTags = false
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.util.Log.e("MangaDetails", "Failed to save tags", failure)
+                        tagsError = if (failure.suppressed.isNotEmpty()) {
+                            "Save failed. Check ComicInfo.xml before trying again."
+                        } else {
+                            "Could not save tags. Check folder access and available space."
+                        }
+                    } finally {
+                        savingTags = false
+                    }
+                }
+            },
+        )
+    }
+
+    if (showNames && manga != null) {
+        ManageNamesDialog(
+            officialName = manga.mangaName,
+            alternativeNames = alternativeNames,
+            isSaving = savingNames,
+            errorMessage = namesError,
+            onDismissEvent = { showNames = false },
+            onSaveNamesEvent = { official, aliases ->
+                savingNames = true
+                namesError = null
+                scope.launch {
+                    try {
+                        libraryViewModel.changeMangaNames(context, mangaID, official, aliases)
+                        alternativeNames = aliases
+                        showNames = false
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        android.util.Log.e("MangaDetails", "Failed to save names", failure)
+                        namesError = if (failure.suppressed.isNotEmpty()) {
+                            "Save failed. Check ComicInfo.xml before trying again."
+                        } else {
+                            "Could not save names. Check folder access and available space."
+                        }
+                    } finally {
+                        savingNames = false
+                    }
+                }
+            },
+        )
+    }
+
+    RefreshSurface(
+        refreshing = pulling,
+        enabled = entry != null && !busy && !libraryState.isLoading && !libraryState.isRefreshing,
+        onRefresh = {
+            perform(fromPull = true) {
+                libraryViewModel.refresh(context, mangaID)
+            }
+        },
+    ) {
+        Column(
+            modifier = DetailsStyle.container,
+        ) {
+            DetailsHeader(
+                onBackClickEvent = onBackClickEvent,
+                anonymous = anonymous,
+                onEdit = {
+                    message = null
+                    showInfo = true
+                },
+                onClear = {
+                    reset = false
+                    clear = true
+                },
+                onAnonymous = {
+                    perform { withContext(Dispatchers.IO) { repository.setAnonymous(mangaID, !anonymous) } }
+                },
+                canEditMetadata = !busy && manga != null && entry != null && currentPlan != null && chapterError == null,
+                onEditTagsEvent = {
+                    tagsError = null
+                    showTags = true
+                },
+                onManageNamesEvent = openNames,
+            )
+
+            if (busy && !pulling) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            if (message != null) { Text(message.orEmpty(), color = MaterialTheme.colorScheme.error) }
+            if (chapterError != null) {
+                RefreshMessage(chapterError.orEmpty())
+            } else if (manga != null && currentPlan != null) {
+                MangaDetailsContent(
+                    manga = manga,
+                    plan = currentPlan,
+                    chaptersPerPage = chaptersPerPage,
+                    tags = libraryState.tagsByManga[mangaID].orEmpty(),
+                    alternativeNames = alternativeNames,
+                    description = entry?.description,
+                    info = entry?.info ?: PublicationInfo(),
+                    suggestions = suggestions,
+                    onSuggestion = onSuggestion,
+                    onMark = { chapterID, read ->
+                        perform { withContext(Dispatchers.IO) { repository.markChapter(mangaID, chapterID, read) } }
+                    },
+                    onManageNamesEvent = openNames,
+                ) { target ->
+                    if (!busy) {
+                        activePage = target.page
+                        activeChapter = target.chapter.chapterID
+                    }
+                }
+            } else if (libraryState.isLoading || loadingCover || currentPlan == null) {
+                CircularProgressIndicator()
+            } else {
+                RefreshMessage("Manga unavailable.")
+            }
         }
     }
 }
@@ -152,6 +371,14 @@ private fun MangaDetailsContent(
     manga: MangaCardData,
     plan: ReadingPlan,
     chaptersPerPage: Int,
+    tags: Set<String>,
+    alternativeNames: List<String>,
+    description: String?,
+    info: PublicationInfo,
+    suggestions: List<MangaCardData>,
+    onSuggestion: (Long) -> Unit,
+    onMark: (Int, Boolean) -> Unit,
+    onManageNamesEvent: () -> Unit,
     onRead: (ReadingTarget) -> Unit,
 ) {
     Column(
@@ -160,26 +387,41 @@ private fun MangaDetailsContent(
                 .verticalScroll(rememberScrollState()),
         verticalArrangement = DetailsStyle.spacing,
     ) {
-        MangaInformation(manga, plan.chapters.size)
+        MangaInformation(manga, info, plan.chapters.size, alternativeNames, onManageNamesEvent)
 
-        MangaDescription()
+        MangaDescription(description = description)
 
-        MangaTags()
+        MangaTags(tags = tags)
 
+        if (plan.chapters.isNotEmpty()) {
+            Text("${plan.chapters.count { it.isRead }} of ${plan.chapters.size} chapters read")
+        }
         ReadingControls(plan, onRead)
 
         HorizontalDivider()
 
-        ChaptersSection(plan, chaptersPerPage, onRead)
+        ChaptersSection(plan, chaptersPerPage, onMark, onRead)
 
         HorizontalDivider()
 
-        SuggestionsSection()
+        if (suggestions.isNotEmpty()) {
+            Text("Suggestions", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            MangaRow(suggestions, onSuggestion)
+        }
     }
 }
 
 @Composable
-private fun DetailsHeader(onBackClickEvent: () -> Unit) {
+private fun DetailsHeader(
+    onBackClickEvent: () -> Unit,
+    canEditMetadata: Boolean,
+    anonymous: Boolean,
+    onEdit: () -> Unit,
+    onClear: () -> Unit,
+    onAnonymous: () -> Unit,
+    onEditTagsEvent: () -> Unit,
+    onManageNamesEvent: () -> Unit,
+) {
     var menuExpanded by remember {
         mutableStateOf(false)
     }
@@ -223,27 +465,39 @@ private fun DetailsHeader(onBackClickEvent: () -> Unit) {
                 },
             ) {
                 DropdownMenuItem(
-                    text = { Text("Refresh") },
-                    onClick = {},
-                    enabled = false,
-                )
-
-                DropdownMenuItem(
                     text = { Text("Edit tags") },
-                    onClick = {},
-                    enabled = false,
+                    enabled = canEditMetadata,
+                    onClick = {
+                        menuExpanded = false
+                        onEditTagsEvent()
+                    },
                 )
 
                 DropdownMenuItem(
                     text = { Text("Edit info") },
-                    onClick = {},
-                    enabled = false,
+                    onClick = {
+                        menuExpanded = false
+                        onEdit()
+                    },
+                    enabled = canEditMetadata,
+                )
+
+                DropdownMenuItem(
+                    text = { Text("Manage names") },
+                    enabled = canEditMetadata,
+                    onClick = {
+                        menuExpanded = false
+                        onManageNamesEvent()
+                    },
                 )
 
                 DropdownMenuItem(
                     text = { Text("Clear reading history") },
-                    onClick = {},
-                    enabled = false,
+                    onClick = {
+                        menuExpanded = false
+                        onClear()
+                    },
+                    enabled = canEditMetadata,
                 )
 
                 HorizontalDivider()
@@ -252,13 +506,16 @@ private fun DetailsHeader(onBackClickEvent: () -> Unit) {
                     text = { Text("Anonymous mode") },
                     trailingIcon = {
                         Checkbox(
-                            checked = false,
+                            checked = anonymous,
                             onCheckedChange = null,
-                            enabled = false,
+                            enabled = canEditMetadata,
                         )
                     },
-                    onClick = {},
-                    enabled = false,
+                    onClick = {
+                        menuExpanded = false
+                        onAnonymous()
+                    },
+                    enabled = canEditMetadata,
                 )
             }
         }
@@ -266,17 +523,27 @@ private fun DetailsHeader(onBackClickEvent: () -> Unit) {
 }
 
 @Composable
-private fun MangaInformation(manga: MangaCardData, chapterCount: Int) {
+private fun MangaInformation(
+    manga: MangaCardData,
+    info: PublicationInfo,
+    chapterCount: Int,
+    alternativeNames: List<String>,
+    onManageNamesEvent: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Image(
-            bitmap = manga.cover,
-            contentDescription = manga.mangaName,
-            modifier = DetailsStyle.cover,
-            contentScale = ContentScale.Crop,
-        )
+        if (manga.cover == null) {
+            Box(DetailsStyle.cover.background(androidx.compose.ui.graphics.Color.Gray))
+        } else {
+            Image(
+                bitmap = manga.cover,
+                contentDescription = manga.mangaName,
+                modifier = DetailsStyle.cover,
+                contentScale = ContentScale.Crop,
+            )
+        }
 
         Column(
             modifier = Modifier.weight(1f),
@@ -288,32 +555,66 @@ private fun MangaInformation(manga: MangaCardData, chapterCount: Int) {
                 fontWeight = FontWeight.Bold,
             )
 
-            Text("Author: Unknown")
-            Text("Artist: Unknown")
-            Text("Status: Unknown")
+            val aliasCount = alternativeNames.count { it != manga.mangaName }
+            if (aliasCount > 0) {
+                TextButton(onClick = onManageNamesEvent) {
+                    Text("View alternative names ($aliasCount)")
+                }
+            }
+
+            Text("Author: ${info.author.ifBlank { "Unknown" }}")
+            Text("Artist: ${info.artist.ifBlank { "Unknown" }}")
+            Text("Status: ${info.status.label}")
             Text("Chapters: $chapterCount")
         }
     }
 }
 
 @Composable
-private fun MangaDescription() {
+private fun MangaDescription(description: String?) {
     Column {
         Text(
             text = "Description",
             fontWeight = FontWeight.Bold,
         )
 
-        Text("No description available.")
+        Text(text = description ?: "No description available.")
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MangaTags() {
-    Text(
-        text = "No tags available.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun MangaTags(tags: Set<String>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Tags",
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        if (tags.isEmpty()) {
+            Text(
+                text = "No tags available.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (tag in tags.sorted()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                    ) {
+                        Text(
+                            text = tag,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -355,6 +656,7 @@ private fun ReadingControls(plan: ReadingPlan, onRead: (ReadingTarget) -> Unit) 
 private fun ChaptersSection(
     plan: ReadingPlan,
     chaptersPerPage: Int,
+    onMark: (Int, Boolean) -> Unit,
     onRead: (ReadingTarget) -> Unit,
 ) {
     var sortOrder by rememberSaveable {
@@ -397,21 +699,14 @@ private fun ChaptersSection(
             }
         }
 
-        ChapterPages(plan, chaptersPerPage, sortOrder == ChapterSortOrder.NEWEST, onRead)
+        ChapterPages(plan, chaptersPerPage, sortOrder == ChapterSortOrder.NEWEST, onMark, onRead)
     }
 }
 
-@Composable
-private fun SuggestionsSection() {
-    Column {
-        Text(
-            text = "Suggestions",
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-        )
-
-        Text("Not implemented yet.")
-    }
+internal fun similarity(a: Set<String>, b: Set<String>): Double {
+    val common = a.intersect(b).size
+    if (common == 0) { return 0.0 }
+    return common.toDouble() / a.union(b).size
 }
 
 // ========== STYLES ==========

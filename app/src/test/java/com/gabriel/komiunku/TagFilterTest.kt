@@ -2,12 +2,25 @@ package com.gabriel.komiunku
 
 import com.gabriel.komiunku.BackEnd.ComicLibrary
 import com.gabriel.komiunku.ui.Screens.TagMode
+import com.gabriel.komiunku.ui.Screens.availableFilters
 import com.gabriel.komiunku.ui.Screens.cycle
 import com.gabriel.komiunku.ui.Screens.matchesTags
 import org.junit.Assert.*
 import org.junit.Test
+import com.gabriel.komiunku.ui.Screens.matchesQuery
+import com.gabriel.komiunku.ui.Screens.searchKey
+import com.gabriel.komiunku.ui.Screens.similarity
 
 class TagFilterTest {
+    @Test
+    fun removingLastUseOfTagClearsOnlyItsFilter() {
+        val selection = mapOf("adventure" to TagMode.INCLUDE, "drama" to TagMode.EXCLUDE)
+        val remaining = selection.availableFilters(setOf("drama", "fantasy"))
+        assertEquals(mapOf("drama" to TagMode.EXCLUDE), remaining)
+        assertTrue(remaining.matchesTags(setOf("fantasy")))
+        assertTrue(remaining.availableFilters(emptySet()).isEmpty())
+    }
+
     @Test
     fun draftCyclesWithoutChangingAppliedSelection() {
         val applied = emptyMap<String, TagMode>()
@@ -41,5 +54,16 @@ class TagFilterTest {
         """
         val book = ComicLibrary.parse(xml, mapOf("a.cbz" to "a"))
         assertEquals(setOf("drama", "fantasy", "mystery"), book?.tags)
+    }
+
+    @Test
+    fun searchAndSimilarityHandleUnicodeAndEmptyTags() {
+        val aliases = listOf("Caf\u00e9", "\u65e5\u672c")
+        org.junit.Assert.assertTrue(matchesQuery("Official", aliases, " CAFE\u0301 ".searchKey()))
+        org.junit.Assert.assertTrue(matchesQuery("Official", aliases, "\u65e5".searchKey()))
+        org.junit.Assert.assertTrue(matchesQuery("Official", aliases, "OFF".searchKey()))
+        org.junit.Assert.assertFalse(matchesQuery("Official", aliases, "zzz"))
+        org.junit.Assert.assertEquals(0.0, similarity(emptySet(), emptySet()), 0.0)
+        org.junit.Assert.assertEquals(0.5, similarity(setOf("a", "b"), setOf("a")), 0.0)
     }
 }

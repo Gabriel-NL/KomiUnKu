@@ -18,7 +18,14 @@ class DatabaseManager(
 
     companion object {
         private const val DATABASE_NAME = "KomiUnKu.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 5
+        private const val CREATE_ALT_NAMES = """
+            CREATE TABLE IF NOT EXISTS MangaAltName (
+                MangaID INTEGER NOT NULL REFERENCES Manga(MangaID) ON DELETE CASCADE,
+                AltName TEXT NOT NULL,
+                PRIMARY KEY (MangaID, AltName)
+            ) WITHOUT ROWID
+        """
         private const val CREATE_TAGS = """
             CREATE TABLE IF NOT EXISTS MangaTag (
                 MangaID INTEGER NOT NULL REFERENCES Manga(MangaID) ON DELETE CASCADE,
@@ -51,6 +58,7 @@ class DatabaseManager(
         db.execSQL(MangaChapterTable.CREATE_TABLE)
         db.execSQL(MangaTable.CREATE_HISTORY_INDEX)
         db.execSQL(CREATE_TAGS)
+        db.execSQL(CREATE_ALT_NAMES)
     }
 
     // ========== MIGRATIONS ==========
@@ -67,6 +75,13 @@ class DatabaseManager(
         }
         if (oldVersion < 3) {
             db.execSQL(CREATE_TAGS)
+        }
+        if (oldVersion < 4) {
+            db.execSQL(CREATE_ALT_NAMES)
+        }
+        if (oldVersion < 5) {
+            db.execSQL("ALTER TABLE Manga ADD COLUMN Author TEXT")
+            db.execSQL("ALTER TABLE Manga ADD COLUMN Artist TEXT")
         }
     }
 }

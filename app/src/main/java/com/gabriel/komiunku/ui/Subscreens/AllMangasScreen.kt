@@ -11,6 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,15 @@ import com.gabriel.komiunku.ui.Components.mangaGridItems
 import com.gabriel.komiunku.ui.ViewModels.LibraryViewModel
 import com.gabriel.komiunku.ui.ViewModels.MangaCatalogueEntry
 import kotlinx.coroutines.CancellationException
+import com.gabriel.komiunku.ui.Components.RefreshSurface
+import com.gabriel.komiunku.ui.Components.RefreshMessage
+
+internal fun String.searchKey() =
+    java.text.Normalizer.normalize(trim(), java.text.Normalizer.Form.NFKC)
+        .lowercase(java.util.Locale.ROOT)
+
+internal fun matchesQuery(title: String, aliases: List<String>, needle: String): Boolean =
+    needle.isEmpty() || title.searchKey().contains(needle) || aliases.any { it.searchKey().contains(needle) }
 
 private const val MANGAS_PER_PAGE = 30
 
@@ -69,6 +79,9 @@ internal fun Map<String, TagMode>.cycle(tag: String): Map<String, TagMode> =
 internal fun Map<String, TagMode>.matchesTags(tags: Set<String>): Boolean =
     all { (tag, mode) -> (tag in tags) == (mode == TagMode.INCLUDE) }
 
+internal fun Map<String, TagMode>.availableFilters(tags: Set<String>): Map<String, TagMode> =
+    filterKeys { it in tags }
+
 // ========== SCREENS ==========
 
 @Composable
@@ -83,9 +96,11 @@ fun AllMangasScreen(
         libraryState.catalogue.flatMap { libraryState.tagsByManga[it.mangaID].orEmpty() }
             .distinct().sorted()
     }
+    var query by rememberSaveable { mutableStateOf("") }
     var applied by rememberSaveable { mutableStateOf(hashMapOf<String, TagMode>()) }
     var sort by rememberSaveable { mutableStateOf(MangaSort.NAME) }
     val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(appContext) { libraryViewModel.loadLibrary(appContext) }
     val recent by produceState<Map<Long, Int>?>(null, sort, libraryState.catalogue) {
         if (sort == MangaSort.RECENT) {
             try {
@@ -101,9 +116,11 @@ fun AllMangasScreen(
             value = null
         }
     }
-    val catalogue = remember(libraryState.catalogue, libraryState.tagsByManga, applied, sort, recent) {
+    val catalogue = remember(libraryState.catalogue, libraryState.tagsByManga, libraryState.aliasesByManga, query, applied, sort, recent) {
+        val needle = query.searchKey()
         libraryState.catalogue.filter {
-            applied.matchesTags(libraryState.tagsByManga[it.mangaID].orEmpty())
+            matchesQuery(it.mangaName, libraryState.aliasesByManga[it.mangaID].orEmpty(), needle) &&
+                applied.matchesTags(libraryState.tagsByManga[it.mangaID].orEmpty())
         }.sortedCatalogue(sort, recent.orEmpty())
     }
 
@@ -115,89 +132,138 @@ fun AllMangasScreen(
                     .coerceAtLeast(1)
             },
         )
+    LaunchedEffect(tags, libraryState.isLoading, libraryState.hasMainFolder, libraryState.errorMessage) {
+        if (!libraryState.isLoading && libraryState.hasMainFolder && libraryState.errorMessage == null) {
+            val valid = applied.availableFilters(tags.toSet())
+            if (valid.size != applied.size) {
+                applied = HashMap(valid)
+                pagerState.requestScrollToPage(0)
+            }
+        }
+    }
     BackHandler {
         onBackClickEvent()
     }
 
-    Column(
-        modifier = AllMangasStyle.container,
+    RefreshSurface(
+        refreshing = libraryState.isRefreshing,
+        enabled = libraryState.hasMainFolder && !libraryState.isLoading,
+        onRefresh = { libraryViewModel.loadLibrary(appContext, forceRefresh = true) },
     ) {
-        Header(
-            onBackClickEvent = onBackClickEvent,
-        )
+        Column(
+            modifier = AllMangasStyle.container,
+        ) {
+            Header(
+                onBackClickEvent = onBackClickEvent,
+            )
 
-        OrganizationOptions(tags, applied, sort, onSort = { mode ->
-            if (mode != sort) {
-                pagerState.requestScrollToPage(0)
-                sort = mode
-            }
-        }) { selection ->
-            if (selection != applied) {
-                pagerState.requestScrollToPage(0)
-                applied = HashMap(selection)
-            }
-        }
-
-        if (catalogue.isEmpty() && applied.isNotEmpty() && !libraryState.isLoading) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No mangas match these filters.")
-            }
-            return@Column
-        }
-
-        HorizontalPager(
-            state = pagerState,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-        ) { page ->
-            val gridState = key(applied, sort) { rememberLazyGridState() }
-            val context = LocalContext.current
-            val entries =
-                remember(catalogue, page) {
-                    val start = (page * MANGAS_PER_PAGE).coerceAtMost(catalogue.size)
-                    catalogue.subList(start, minOf(start + MANGAS_PER_PAGE, catalogue.size))
+            OutlinedTextField(
+                value = query,
+                onValueChange = {
+                    pagerState.requestScrollToPage(0)
+                    query = it
+                },
+                label = { Text("Search titles and alternative names") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        TextButton({
+                            pagerState.requestScrollToPage(0)
+                            query = ""
+                        }) { Text("Clear") }
+                    }
+                },
+            )
+            OrganizationOptions(tags, applied, sort, onSort = { mode ->
+                if (mode != sort) {
+                    pagerState.requestScrollToPage(0)
+                    sort = mode
                 }
-            val waitingForHistory = sort == MangaSort.RECENT && recent == null
-            val cards by produceState<List<MangaCardData>?>(
-                initialValue = null,
-                key1 = entries,
-                key2 = waitingForHistory,
-            ) {
-                value = null
-                if (!waitingForHistory) {
-                    value = libraryViewModel.loadPageCards(context, entries)
+            }) { selection ->
+                if (selection != applied) {
+                    pagerState.requestScrollToPage(0)
+                    applied = HashMap(selection)
                 }
             }
 
-            val loadedCards = cards
-            if (waitingForHistory || loadedCards == null || libraryState.isLoading) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
+            if (catalogue.isEmpty()) {
+                when {
+                    !libraryState.hasMainFolder -> Text("Select a main folder in Settings.")
+                    libraryState.isLoading && !libraryState.isRefreshing -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    else -> {
+                        val fallback = if (query.isNotBlank() || applied.isNotEmpty()) {
+                            "No manga match these filters."
+                        } else {
+                            "No manga found. Pull down to scan."
+                        }
+                        RefreshMessage(libraryState.errorMessage ?: fallback)
+                    }
+                }
+                return@Column
+            }
+            if (libraryState.errorMessage != null) {
+                Text(libraryState.errorMessage.orEmpty())
+            }
+
+            HorizontalPager(
+                state = pagerState,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+            ) { page ->
+                val gridState = key(query, applied, sort) { rememberLazyGridState() }
+                val context = LocalContext.current
+                val entries =
+                    remember(catalogue, page) {
+                        val start = (page * MANGAS_PER_PAGE).coerceAtMost(catalogue.size)
+                        catalogue.subList(start, minOf(start + MANGAS_PER_PAGE, catalogue.size))
+                    }
+                val waitingForHistory = sort == MangaSort.RECENT && recent == null
+                val cards by produceState<List<MangaCardData>?>(
+                    initialValue = null,
+                    key1 = entries,
+                    key2 = waitingForHistory,
                 ) {
-                    CircularProgressIndicator()
+                    if (!libraryState.isRefreshing) { value = null }
+                    if (!waitingForHistory) {
+                        value = libraryViewModel.loadPageCards(context, entries)
+                    }
                 }
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Adaptive(120.dp),
-                    state = gridState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    mangaGridItems(
-                        mangas = loadedCards,
-                        onMangaCardClickEvent = onMangaCardClickEvent,
-                    )
+
+                val loadedCards = cards
+                if (waitingForHistory || loadedCards == null) {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(120.dp),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        mangaGridItems(
+                            mangas = loadedCards,
+                            onMangaCardClickEvent = onMangaCardClickEvent,
+                        )
+                    }
                 }
             }
-        }
 
-        PaginationControls(
-            pagerState = pagerState,
-        )
+            PaginationControls(
+                pagerState = pagerState,
+            )
+        }
     }
 }
 

@@ -61,7 +61,8 @@ fun ReaderScreen(
 
     // ========== ARCHIVE SESSION ==========
 
-    LaunchedEffect(mangaID, chapter) {
+    // A cover conversion may move the CBZ while this session still owns its cached copy.
+    LaunchedEffect(mangaID, chapter.chapterID) {
         try {
             withContext(Dispatchers.IO) {
                 val cache = File.createTempFile("reader-", ".cbz", context.cacheDir)

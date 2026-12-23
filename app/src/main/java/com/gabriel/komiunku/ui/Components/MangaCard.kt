@@ -24,7 +24,7 @@ import androidx.compose.foundation.background
 @Composable
 fun MangaCard(
     mangaName: String,
-    cover: ImageBitmap,
+    cover: ImageBitmap?,
     onMangaCardClickEvent: () -> Unit
 ) {
     Box(
@@ -32,12 +32,16 @@ fun MangaCard(
             onClick = onMangaCardClickEvent
         )
     ) {
-        Image(
-            bitmap = cover,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Style.cover
-        )
+        if (cover == null) {
+            Box(Style.cover.background(Color.Gray))
+        } else {
+            Image(
+                bitmap = cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Style.cover
+            )
+        }
 
         Box(
             modifier = Style.gradient.align(Alignment.BottomCenter)

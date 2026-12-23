@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 data class MangaCardData(
     val mangaID: Long,
     val mangaName: String,
-    val cover: ImageBitmap,
+    val cover: ImageBitmap?,
 )
 
 // ========== COMPONENTS ==========

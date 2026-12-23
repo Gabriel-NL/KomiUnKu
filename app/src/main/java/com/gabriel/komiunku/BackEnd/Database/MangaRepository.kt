@@ -56,11 +56,21 @@ class MangaRepository(
         }
     }
 
-    fun getOrRegisterManga(book: LibraryBook): Long {
+    fun getOrRegisterManga(
+        book: LibraryBook,
+        expectedID: Long? = null,
+        previousLocation: String = book.location,
+    ): Long {
+        require(book.chapters.isNotEmpty() && book.chapters.all { it.id > 0 })
+        require(book.chapters.distinctBy { it.id }.size == book.chapters.size)
+        require(book.chapters.distinctBy { it.location }.size == book.chapters.size)
         val db = databaseManager.writableDatabase
         db.beginTransaction()
         try {
-            val existing = findMangaID(db, book.location)
+            val existing = findMangaID(db, previousLocation)
+            if (expectedID != null) {
+                check(existing == expectedID) { "The manga location changed. Refresh the library." }
+            }
             val preferred = book.folderID?.takeIf { id ->
                 db.rawQuery("SELECT 1 FROM Manga WHERE MangaID = ?", arrayOf(id.toString()))
                     .use { !it.moveToFirst() }
@@ -70,29 +80,40 @@ class MangaRepository(
                 put("MangaName", book.name)
                 put("MangaFileLocation", book.location)
                 put("ChapterCount", book.chapters.size)
+                put("Description", book.description)
+                put("Author", book.info.author.takeIf { it.isNotBlank() })
+                put("Artist", book.info.artist.takeIf { it.isNotBlank() })
+                put("Status", book.info.status.databaseValue)
+                put("DateLastUpdated", book.lastUpdated)
             }
             val key = arrayOf(id.toString())
             if (existing == null) {
                 manga.put("MangaID", id)
                 db.insertOrThrow(MangaTable.TABLE_NAME, null, manga)
             } else if (book.location == book.chapters.first().location) {
-                db.setTransactionSuccessful()
-                return id
+                // Standalone metadata lives in SQLite until the first confirmed edit.
+                db.update("Manga", ContentValues().apply {
+                    put("DateLastUpdated", book.lastUpdated)
+                }, "MangaID = ?", key)
             } else {
-                db.update("Manga", manga, "MangaID = ?", key)
+                check(db.update("Manga", manga, "MangaID = ?", key) == 1)
                 // Keep unavailable IDs and their read flags for future rescans.
                 db.execSQL("UPDATE MangaChapter SET ReadingOrder = 0 WHERE MangaID = ?", key)
             }
 
             if (book.location != book.chapters.first().location) {
-                db.delete("MangaTag", "MangaID = ?", key)
-                for (tag in book.tags) {
-                    db.execSQL("INSERT INTO MangaTag (MangaID, TagName) VALUES (?, ?)", arrayOf(id, tag))
-                }
+                replaceAlternativeNames(db, id, book.alternativeNames)
+                replaceTags(db, id, book.tags)
             }
 
             for ((index, chapter) in book.chapters.withIndex()) {
                 val values = ContentValues().apply {
+                    if (chapter.hash != null) {
+                        put("CBZHash", chapter.hash)
+                    } else {
+                        // A failed decode must not leave a stale fingerprint for a replaced file.
+                        putNull("CBZHash")
+                    }
                     put("ChapterNumber", chapter.number)
                     put("ReadingOrder", index + 1)
                     put("ChapterFileLocation", chapter.location)
@@ -104,7 +125,7 @@ class MangaRepository(
                 if (changed == 0) {
                     values.put("MangaID", id)
                     values.put("ChapterID", chapter.id)
-                    if (book.location != chapter.location) {
+                    if (existing == null && book.location != chapter.location) {
                         inheritStandaloneProgress(db, id, chapter.id, chapter.location, values)
                     }
                     db.insertOrThrow(MangaChapterTable.TABLE_NAME, null, values)
@@ -117,7 +138,120 @@ class MangaRepository(
         }
     }
 
+    private fun replaceTags(db: SQLiteDatabase, mangaID: Long, tags: Set<String>) {
+        db.delete("MangaTag", "MangaID = ?", arrayOf(mangaID.toString()))
+        for (tag in tags) {
+            db.execSQL(
+                "INSERT INTO MangaTag (MangaID, TagName) VALUES (?, ?)",
+                arrayOf<Any>(mangaID, tag),
+            )
+        }
+    }
+
+    private fun replaceAlternativeNames(db: SQLiteDatabase, id: Long, names: Collection<String>) {
+        db.delete("MangaAltName", "MangaID = ?", arrayOf(id.toString()))
+        for (name in names) {
+            db.execSQL(
+                "INSERT INTO MangaAltName (MangaID, AltName) VALUES (?, ?)",
+                arrayOf<Any>(id, name),
+            )
+        }
+    }
+
+    fun setAnonymous(id: Long, enabled: Boolean) {
+        val values = ContentValues().apply { put("AnonymousMode", enabled) }
+        check(databaseManager.writableDatabase.update("Manga", values,
+            "MangaID = ?", arrayOf(id.toString())) == 1)
+    }
+
+    fun clearHistory(id: Long, resetChapters: Boolean) {
+        val db = databaseManager.writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply {
+                putNull("LastOpenedChapter")
+                putNull("LastOpenedPage")
+                putNull("DateLastOpened")
+            }
+            check(db.update("Manga", values, "MangaID = ?", arrayOf(id.toString())) == 1)
+            if (resetChapters) {
+                db.execSQL("UPDATE MangaChapter SET IsRead = 0 WHERE MangaID = ?", arrayOf(id))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun markChapter(id: Long, chapter: Int, read: Boolean) {
+        val values = ContentValues().apply { put("IsRead", read) }
+        check(databaseManager.writableDatabase.update("MangaChapter", values,
+            "MangaID = ? AND ChapterID = ? AND ReadingOrder > 0",
+            arrayOf(id.toString(), chapter.toString())) == 1)
+    }
+
+    fun anonymous(id: Long): Boolean =
+        databaseManager.readableDatabase.rawQuery(
+            "SELECT AnonymousMode FROM Manga WHERE MangaID = ?", arrayOf(id.toString()),
+        ).use { it.moveToFirst() && it.getInt(0) != 0 }
+
+    fun registeredFolders(): Set<String> = buildSet {
+        databaseManager.readableDatabase.rawQuery(
+            """SELECT DISTINCT m.MangaFileLocation FROM Manga m JOIN MangaChapter c
+                ON m.MangaID = c.MangaID WHERE m.MangaFileLocation <> c.ChapterFileLocation""", null,
+        ).use { rows ->
+            while (rows.moveToNext()) { add(rows.getString(0)) }
+        }
+    }
+
+    fun chapterHashes(location: String): Map<Int, String> = buildMap {
+        databaseManager.readableDatabase.rawQuery(
+            """SELECT c.ChapterID, c.CBZHash FROM MangaChapter c JOIN Manga m
+                ON m.MangaID = c.MangaID WHERE m.MangaFileLocation = ? AND c.CBZHash IS NOT NULL""",
+            arrayOf(location),
+        ).use { rows ->
+            while (rows.moveToNext()) { put(rows.getInt(0), rows.getString(1)) }
+        }
+    }
+
+    fun registeredID(location: String) = findMangaID(databaseManager.readableDatabase, location)
+
+    fun aliases(): Map<Long, List<String>> {
+        val names = mutableMapOf<Long, MutableList<String>>()
+        databaseManager.readableDatabase.rawQuery(
+            "SELECT MangaID, AltName FROM MangaAltName ORDER BY AltName", null,
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                names.getOrPut(rows.getLong(0)) { mutableListOf() }.add(rows.getString(1))
+            }
+        }
+        return names
+    }
+
     // ========== QUERIES ==========
+
+    fun getOfficialNames(): Map<Long, String> {
+        val names = mutableMapOf<Long, String>()
+        databaseManager.readableDatabase.rawQuery("SELECT MangaID, MangaName FROM Manga", null).use { rows ->
+            while (rows.moveToNext()) {
+                names[rows.getLong(0)] = rows.getString(1)
+            }
+        }
+        return names
+    }
+
+    fun getAlternativeNames(mangaID: Long): List<String> {
+        val names = mutableListOf<String>()
+        databaseManager.readableDatabase.rawQuery(
+            "SELECT AltName FROM MangaAltName WHERE MangaID = ? ORDER BY AltName",
+            arrayOf(mangaID.toString()),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                names.add(rows.getString(0))
+            }
+        }
+        return names
+    }
 
     fun getTagsByManga(): Map<Long, Set<String>> {
         val tags = mutableMapOf<Long, MutableSet<String>>()
