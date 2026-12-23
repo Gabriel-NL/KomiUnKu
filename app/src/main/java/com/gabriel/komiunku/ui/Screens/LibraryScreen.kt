@@ -1,5 +1,5 @@
 package com.gabriel.komiunku.ui.Screens
-
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -7,24 +7,81 @@ import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gabriel.komiunku.settings.AppSettings
 import com.gabriel.komiunku.ui.Components.MangaCard
 import com.gabriel.komiunku.ui.Components.MangaCardData
 import com.gabriel.komiunku.ui.Components.MangaRow
+import com.gabriel.komiunku.ui.Components.ViewAllCard
+import com.gabriel.komiunku.ui.ViewModels.LibraryViewModel
 
 // ========== SCREENS ==========
-
 @Composable
 fun LibraryScreen(
+    onViewAllClickEvent: () -> Unit,
+    onMangaCardClickEvent: (Long) -> Unit,
+    libraryViewModel: LibraryViewModel = viewModel(),
+) {
+    // ========== STATE ==========
+
+    val context = LocalContext.current
+
+    val libraryState by libraryViewModel.state
+        .collectAsStateWithLifecycle()
+
+    // ========== INITIALIZATION ==========
+
+    LaunchedEffect(Unit) {
+        libraryViewModel.loadLibrary(context)
+    }
+
+    // ========== LAYOUT ==========
+
+    when {
+        libraryState.isLoading -> {
+            CircularProgressIndicator()
+        }
+
+        !libraryState.hasMainFolder -> {
+            Text("Select a main folder in Settings.")
+        }
+
+        libraryState.errorMessage != null -> {
+            Text(libraryState.errorMessage.orEmpty())
+        }
+
+        libraryState.mangas.isEmpty() -> {
+            Text("No readable manga found.")
+        }
+
+        else -> {
+            LibraryContent(
+                allMangas = libraryState.mangas,
+                onViewAllClickEvent = onViewAllClickEvent,
+                onMangaCardClickEvent = onMangaCardClickEvent,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryContent(
     continueReading: List<MangaCardData> = emptyList(),
     allMangas: List<MangaCardData> = emptyList(),
+    onViewAllClickEvent: () -> Unit = {},
+    onMangaCardClickEvent: (Long) -> Unit,
 ) {
     LazyVerticalGrid(
         columns = LibraryStyle.columns,
@@ -39,7 +96,10 @@ fun LibraryScreen(
                 text = "Continue Reading",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                modifier = LibraryStyle.heading,
+                modifier =
+                    LibraryStyle.heading.clickable(
+                        onClick = onViewAllClickEvent,
+                    ),
             )
         }
 
@@ -48,19 +108,18 @@ fun LibraryScreen(
         ) {
             MangaRow(
                 mangas = continueReading,
-                onMangaCardClickEvent = { mangaID ->
-                    // Open manga details
+                onMangaCardClickEvent = onMangaCardClickEvent,
+                trailingContent = {
+                    ViewAllCard(
+                        onViewAllClickEvent = onViewAllClickEvent,
+                    )
                 },
             )
         }
         allMangasSection(
             mangas = allMangas,
-            onMangaCardClickEvent = { mangaID ->
-                // Open manga details
-            },
-            onSeeAllClickEvent = {
-                // Open the complete library
-            },
+            onMangaCardClickEvent = onMangaCardClickEvent,
+            onSeeAllClickEvent = onViewAllClickEvent,
         )
     }
 }

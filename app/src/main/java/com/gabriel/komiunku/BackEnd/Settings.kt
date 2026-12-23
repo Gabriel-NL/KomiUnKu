@@ -2,20 +2,19 @@ package com.gabriel.komiunku.settings
 
 import android.content.Context
 import android.net.Uri
-// ========== ENUMS ==========
-
-enum class StartupMode {
-    LOCAL,
-    ONLINE,
-    LATEST,
-}
-
-enum class AppMode {
-    ONLINE,
-    OFFLINE,
-}
 
 // ========== SETTINGS ==========
+
+// ========== ENUMS ==========
+
+enum class DisplaySetting(
+    val key: String,
+    val defaultValue: Int,
+) {
+    CONTINUE_READING_LIMIT("ContinueReadingLimit", 9),
+    ALL_MANGAS_LIMIT("AllMangasLimit", 30),
+    CHAPTERS_PER_PAGE("ChaptersPerPage", 10),
+}
 
 object AppSettings {
     // ========== DISPLAY LIMITS ==========
@@ -24,10 +23,42 @@ object AppSettings {
     private const val PREFERENCES_NAME = "AppSettings"
     private const val MAIN_FOLDER_KEY = "MainFolder"
 
-    var startupMode: StartupMode = StartupMode.LATEST
-    var appMode: AppMode = AppMode.OFFLINE
-
     // ========== ACTIONS ==========
+
+    fun saveDisplaySetting(
+        context: Context,
+        setting: DisplaySetting,
+        value: Int,
+    ) {
+        require(value > 0)
+
+        val preferences =
+            context.getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
+
+        preferences
+            .edit()
+            .putInt(setting.key, value)
+            .apply()
+    }
+
+    fun restoreDisplayDefaults(context: Context) {
+        val preferences =
+            context.getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
+
+        val editor = preferences.edit()
+
+        for (setting in DisplaySetting.entries) {
+            editor.remove(setting.key)
+        }
+
+        editor.apply()
+    }
 
     fun saveMainFolder(
         context: Context,
@@ -65,5 +96,21 @@ object AppSettings {
         } else {
             return null
         }
+    }
+
+    fun getDisplaySetting(
+        context: Context,
+        setting: DisplaySetting,
+    ): Int {
+        val preferences =
+            context.getSharedPreferences(
+                PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
+
+        return preferences.getInt(
+            setting.key,
+            setting.defaultValue,
+        )
     }
 }

@@ -15,7 +15,7 @@ import androidx.compose.ui.unit.dp
 data class MangaCardData(
     val mangaID: Long,
     val mangaName: String,
-    val cover: ImageBitmap
+    val cover: ImageBitmap,
 )
 
 // ========== COMPONENTS ==========
@@ -23,24 +23,30 @@ data class MangaCardData(
 @Composable
 fun MangaRow(
     mangas: List<MangaCardData>,
-    onMangaCardClickEvent: (Long) -> Unit
+    onMangaCardClickEvent: (Long) -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     LazyRow(
         modifier = MangaRowStyle.container,
         contentPadding = MangaRowStyle.padding,
-        horizontalArrangement = MangaRowStyle.spacing
+        horizontalArrangement = MangaRowStyle.spacing,
     ) {
         items(
             items = mangas,
-            key = { manga -> manga.mangaID }
+            key = { manga -> manga.mangaID },
         ) { manga ->
             MangaCard(
                 mangaName = manga.mangaName,
                 cover = manga.cover,
                 onMangaCardClickEvent = {
                     onMangaCardClickEvent(manga.mangaID)
-                }
+                },
             )
+        }
+        if (trailingContent != null) {
+            item {
+                trailingContent()
+            }
         }
     }
 }
@@ -48,12 +54,12 @@ fun MangaRow(
 // ========== STYLES ==========
 
 private object MangaRowStyle {
-
     val container = Modifier.fillMaxWidth()
 
-    val padding = PaddingValues(
-        horizontal = 16.dp
-    )
+    val padding =
+        PaddingValues(
+            horizontal = 16.dp,
+        )
 
     val spacing = Arrangement.spacedBy(12.dp)
 }

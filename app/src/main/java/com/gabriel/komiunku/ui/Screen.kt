@@ -2,12 +2,17 @@ package com.gabriel.komiunku.ui
 
 // ========== ENUMS ==========
 
-enum class Screen(val label: String) {
+enum class Screen(
+    val label: String,
+) {
     LIBRARY("Library"),
     UPDATES("Updates"),
-    SOURCES("Sources"),
+    DISCOVERY("Discovery"),
     SETTINGS("Settings"),
-    MY_MANGAS("My Mangas"),
-    TAGS("Tags"),
-    DISCOVERY("Discovery")
+}
+
+enum class SubScreen {
+    VIEW_ALL,
+    MANGA_DETAILS,
+    READER,
 }

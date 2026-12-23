@@ -1,26 +1,5 @@
-Feature: 
-Local mode and online mode
-Switch on center
-
-
-    On Online:
-
->>Library Screen
->>Updates
-(importar do Mihon)
-
-    >>SWTICHER
->>Sources
-
->>Settings
-1. Modo anonimo
-
-
-
-    On Local:
->My mangas
-
-
+# App Functionalities
+## Library Screen
 >It will contain all mangas i am subscribed to
 1. "Continue reading" row on top
     1. left is the most recent one to have its chapters readed, while the right is the oldest.
@@ -48,18 +27,32 @@ Switch on center
     2. View All screen will be "in a different context". When acessed, the navbar is not visible, the only way to go back to usual context is by pressing an arrow at the top bar at left side.
     3. This feature will load some mangas to RAM, while the others can rest on memory without needing to be loaded.
  
->Tags
 
-SWITCH
+## Updates
+(importar do Mihon)
+(Updates de local e online, filtravel)
 
->Discovery
->settings
+## Discovery
+## Settings
+1. Main folder handler
+    1. Button to select location of main folder
+        1. The button scans for cbzs recursively
+        2. Displays the paths of all found cbzs
+    
+
+2. Anonymous mode (Boolean, default false)
+    1. Prevent updating DateLastOpened
+    2. Prevent updating LastOpenedChapter
+    3. Prevent updating LastOpenedPage
+    4. Prevent automatically changing IsRead
+    5. Preserve previously stored reading progress
 
 
-## Databases
+# Databases
 
 (unique Id= non sequential, only random with verification for duplicates)
 
+## Tables
 
 1. Manga
     1. MangaID (Random)
@@ -74,14 +67,10 @@ SWITCH
     10. ChapterCount
     11. Anonymous mode (Boolean, default false)
 
-
-
 2. Manga alt names (WITHOUT ROWID.)
     1. MangaID
     2. AltName
     - PK (MangaID, AltName)
-
-
 
 4. Tag names
     1. TagID (Random)
@@ -108,13 +97,3 @@ SWITCH
     1. AuthorID
     2. MangaID
     - PK (MangaID, AuthorID)
-
-
-# Options:
-
-1. Anonymous mode (Boolean, default false)
-    1. Prevent updating DateLastOpened
-    2. Prevent updating LastOpenedChapter
-    3. Prevent updating LastOpenedPage
-    4. Prevent automatically changing IsRead
-    5. Preserve previously stored reading progress

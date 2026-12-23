@@ -7,9 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import com.gabriel.komiunku.settings.AppMode
-import com.gabriel.komiunku.settings.AppSettings
-import com.gabriel.komiunku.settings.StartupMode
 import com.gabriel.komiunku.ui.Components.BottomNavigationBar
 import com.gabriel.komiunku.ui.Screens.*
 import com.gabriel.komiunku.ui.theme.KomiUnKuTheme
@@ -18,51 +15,16 @@ import com.gabriel.komiunku.ui.theme.KomiUnKuTheme
 
 @Composable
 fun MainScreen() {
-
     // ========== STATE ==========
 
-    var currentMode by rememberSaveable {
-        mutableStateOf(
-            when (AppSettings.startupMode) {
-                StartupMode.LOCAL -> {
-                    AppMode.OFFLINE
-                }
-
-                StartupMode.ONLINE -> {
-                    AppMode.ONLINE
-                }
-
-                StartupMode.LATEST -> {
-                    AppMode.ONLINE
-                }
-            }
-        )
-    }
-
     var currentScreen by rememberSaveable {
-        mutableStateOf(
-            when (currentMode) {
-                AppMode.ONLINE -> {
-                    Screen.LIBRARY
-                }
-
-                AppMode.OFFLINE -> {
-                    Screen.MY_MANGAS
-                }
-            }
-        )
+        mutableStateOf(Screen.LIBRARY)
     }
-
-    // ========== ACTIONS ==========
-
-    fun switchMode() {
-        if (currentMode == AppMode.ONLINE) {
-            currentMode = AppMode.OFFLINE
-            currentScreen = Screen.MY_MANGAS
-        } else {
-            currentMode = AppMode.ONLINE
-            currentScreen = Screen.LIBRARY
-        }
+    var currentSubScreen by rememberSaveable {
+        mutableStateOf<SubScreen?>(null)
+    }
+    var selectedMangaID by rememberSaveable {
+        mutableStateOf<Long?>(null)
     }
 
     // ========== LAYOUT ==========
@@ -70,24 +32,60 @@ fun MainScreen() {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
-            BottomNavigationBar(
-                currentMode = currentMode,
-                onScreenSelected = { screen ->
-                    currentScreen = screen
-                },
-                onModeSwitch = {
-                    switchMode()
-                }
-            )
-        }
+            if (currentSubScreen == null) {
+                BottomNavigationBar(
+                    onScreenSelected = { screen ->
+                        currentScreen = screen
+                    },
+                )
+            }
+        },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.Center
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            contentAlignment = Alignment.Center,
         ) {
-            ScreenContent(currentScreen)
+            when (currentSubScreen) {
+                SubScreen.VIEW_ALL -> {
+                    AllMangasScreen(
+                        onBackClickEvent = {
+                            currentSubScreen = null
+                        },
+                    )
+                }
+
+                SubScreen.MANGA_DETAILS -> {
+                    val mangaID = selectedMangaID
+
+                    if (mangaID != null) {
+                        MangaDetailsScreen(
+                            mangaID = mangaID,
+                            onBackClickEvent = {
+                                currentSubScreen = null
+                                selectedMangaID = null
+                            },
+                        )
+                    } else {
+                        Text("No manga selected.")
+                    }
+                }
+
+                else -> {
+                    ScreenContent(
+                        currentScreen = currentScreen,
+                        onViewAllClickEvent = {
+                            currentSubScreen = SubScreen.VIEW_ALL
+                        },
+                        onMangaCardClickEvent = { mangaID ->
+                            selectedMangaID = mangaID
+                            currentSubScreen = SubScreen.MANGA_DETAILS
+                        },
+                    )
+                }
+            }
         }
     }
 }
@@ -95,38 +93,32 @@ fun MainScreen() {
 // ========== COMPONENTS ==========
 
 @Composable
-private fun ScreenContent(currentScreen: Screen) {
+private fun ScreenContent(
+    currentScreen: Screen,
+    onViewAllClickEvent: () -> Unit,
+    onMangaCardClickEvent: (Long) -> Unit,
+) {
     when (currentScreen) {
         Screen.LIBRARY -> {
-            LibraryScreen()
+            LibraryScreen(
+                onViewAllClickEvent = onViewAllClickEvent,
+                onMangaCardClickEvent = onMangaCardClickEvent,
+            )
         }
 
         Screen.UPDATES -> {
             UpdatesScreen()
         }
 
-        Screen.SOURCES -> {
-            SourcesScreen()
+        Screen.DISCOVERY -> {
+            DiscoveryScreen()
         }
 
         Screen.SETTINGS -> {
             SettingsScreen()
         }
-
-        Screen.MY_MANGAS -> {
-            MyMangasScreen()
-        }
-
-        Screen.TAGS -> {
-            TagsScreen()
-        }
-
-        Screen.DISCOVERY -> {
-            DiscoveryScreen()
-        }
     }
 }
-
 // ========== PREVIEW ==========
 
 @Preview(showBackground = true)
