@@ -32,6 +32,7 @@ fun SettingsScreen() {
     ) {
         MainFolderSection()
         ConstantsSection()
+        com.gabriel.komiunku.ui.Components.VersioningSection()
     }
 }
 
@@ -239,6 +240,7 @@ private fun MainFolderSection() {
                         directoryUri,
                     )
 
+                    com.gabriel.komiunku.BackEnd.Versioning.VersionJob.schedule(context)
                     mainFolder = directoryUri
                     scanOutput = ""
                     hasScanResults = false

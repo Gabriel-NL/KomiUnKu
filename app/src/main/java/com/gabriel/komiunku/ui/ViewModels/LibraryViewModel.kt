@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import com.gabriel.komiunku.BackEnd.LibraryBook
 import com.gabriel.komiunku.BackEnd.PackageConversion
 import com.gabriel.komiunku.BackEnd.PublicationInfo
-import kotlinx.coroutines.sync.Mutex
+import com.gabriel.komiunku.BackEnd.Versioning.*
 import kotlinx.coroutines.sync.withLock
 import android.net.Uri
 import android.util.Log
@@ -77,7 +77,7 @@ class LibraryViewModel : ViewModel() {
 
     // ========== ACTIONS ==========
 
-    private val lock = Mutex()
+    private val lock = VersionStore.lock
     private val coversCache = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
@@ -124,6 +124,8 @@ class LibraryViewModel : ViewModel() {
             val conversion = PackageConversion(app, root)
             val book = withContext(Dispatchers.IO) {
                 val repository = MangaRepository(app)
+                val versions = VersionStore(app, root)
+                versions.prepare()
                 val folder = entry.mangaFolder
                 if (folder == null) {
                     val parent = Uri.parse(checkNotNull(entry.parent))
@@ -138,13 +140,18 @@ class LibraryViewModel : ViewModel() {
                             tags = tags, lastUpdated = file.modified, alternativeNames = aliases.toSet(),
                             parent = entry.parent).also { repository.getOrRegisterManga(it, id) }
                     } else {
+                        val before = LibraryBook(entry.mangaName, entry.fileLocation, emptyList(),
+                            entry.coverLocation, tags = tags, alternativeNames = aliases.toSet())
+                        versions.begin(id, before)
                         conversion.convert(id, entry.fileLocation, parent, entry.mangaName,
-                            aliases, tags, entry.coverLocation, preview, transform ?: { it })
+                            aliases, tags, entry.coverLocation, preview, transform ?: { it }).also { versions.finish(it) }
                     }
                 } else {
                     val uri = Uri.parse(folder)
                     val original = ComicLibrary.reload(app, uri)
                     check(original.comicInfoLocation == entry.comicInfoLocation) { "XML changed location. Rescan." }
+                    val editing = transform != null || preview != null
+                    if (editing) { versions.begin(id, original) }
                     var result = original
                     fun importSaved() {
                         result = ComicLibrary.reload(app, uri, recover = false)
@@ -160,7 +167,10 @@ class LibraryViewModel : ViewModel() {
                         }
                         else -> { repository.getOrRegisterManga(original, id) }
                     }
+                    if (editing) { versions.finish(result) }
                     result
+                }.let { saved ->
+                    saved.copy(lastUpdated = repository.timestamp(id))
                 }
             }
             if (loadedFolder != root) { return@withLock }
@@ -233,7 +243,19 @@ class LibraryViewModel : ViewModel() {
             try {
                 lock.withLock {
                     coversCache.evictAll()
-                    val loaded = loadMangaCards(applicationContext, mainFolder)
+                    val versionError = withContext(Dispatchers.IO) {
+                        try {
+                            VersionStore(applicationContext, mainFolder).prepare()
+                            null
+                        } catch (failure: Exception) {
+                            Log.w("Library", "Versioning unavailable", failure)
+                            "Versioning unavailable: ${failure.message}"
+                        }
+                    }
+                    val scanned = loadMangaCards(applicationContext, mainFolder)
+                    val loaded = if (versionError == null) { scanned } else {
+                        scanned.copy(errorMessage = listOfNotNull(scanned.errorMessage, versionError).joinToString("\n"))
+                    }
                     if (mainFolder == AppSettings.getMainFolder(applicationContext)) {
                         _state.value = loaded.copy(isRefreshing = forceRefresh)
                         refreshReadingHistory(applicationContext)
@@ -376,7 +398,7 @@ class LibraryViewModel : ViewModel() {
                 val visible = if (book.comicInfoLocation == null) {
                     book.copy(name = savedNames[id] ?: book.name, cover = covers["$id.webp"])
                 } else { book }
-                catalogue.add(visible.entry(id, revision))
+                catalogue.add(visible.copy(lastUpdated = repository.timestamp(id)).entry(id, revision))
             }
 
             val visibleIDs = catalogue.mapTo(mutableSetOf()) { it.mangaID }

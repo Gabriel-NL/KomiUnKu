@@ -76,6 +76,7 @@ class MangaRepository(
                     .use { !it.moveToFirst() }
             }
             val id = existing ?: preferred ?: generateMangaID(db)
+            val updated = maxOf(book.lastUpdated, timestamp(id))
             val manga = ContentValues().apply {
                 put("MangaName", book.name)
                 put("MangaFileLocation", book.location)
@@ -84,7 +85,7 @@ class MangaRepository(
                 put("Author", book.info.author.takeIf { it.isNotBlank() })
                 put("Artist", book.info.artist.takeIf { it.isNotBlank() })
                 put("Status", book.info.status.databaseValue)
-                put("DateLastUpdated", book.lastUpdated)
+                put("DateLastUpdated", updated)
             }
             val key = arrayOf(id.toString())
             if (existing == null) {
@@ -93,7 +94,7 @@ class MangaRepository(
             } else if (book.location == book.chapters.first().location) {
                 // Standalone metadata lives in SQLite until the first confirmed edit.
                 db.update("Manga", ContentValues().apply {
-                    put("DateLastUpdated", book.lastUpdated)
+                    put("DateLastUpdated", updated)
                 }, "MangaID = ?", key)
             } else {
                 check(db.update("Manga", manga, "MangaID = ?", key) == 1)
@@ -213,6 +214,14 @@ class MangaRepository(
             while (rows.moveToNext()) { put(rows.getInt(0), rows.getString(1)) }
         }
     }
+
+    fun timestamp(id: Long): Long = databaseManager.readableDatabase.rawQuery(
+        "SELECT DateLastUpdated FROM Manga WHERE MangaID = ?", arrayOf(id.toString()),
+    ).use { if (it.moveToFirst()) { it.getLong(0) } else { 0L } }
+
+    fun location(id: Long): String? = databaseManager.readableDatabase.rawQuery(
+        "SELECT MangaFileLocation FROM Manga WHERE MangaID = ?", arrayOf(id.toString()),
+    ).use { if (it.moveToFirst()) { it.getString(0) } else { null } }
 
     fun registeredID(location: String) = findMangaID(databaseManager.readableDatabase, location)
 

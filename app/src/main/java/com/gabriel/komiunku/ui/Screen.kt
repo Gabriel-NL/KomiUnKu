@@ -14,5 +14,6 @@ enum class Screen(
 enum class SubScreen {
     VIEW_ALL,
     MANGA_DETAILS,
+    UPDATE_COMPARISON,
     READER,
 }

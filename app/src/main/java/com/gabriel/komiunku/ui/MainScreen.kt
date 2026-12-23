@@ -1,6 +1,10 @@
 package com.gabriel.komiunku.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.gabriel.komiunku.ui.ViewModels.UpdatesViewModel
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,6 +34,7 @@ fun MainScreen() {
     var detailsOrigin by rememberSaveable {
         mutableStateOf<SubScreen?>(null)
     }
+    var comparisonLibrary by rememberSaveable { mutableStateOf("") }
     var previous by rememberSaveable { mutableStateOf(longArrayOf()) }
     val screenStates = rememberSaveableStateHolder()
     val openDetails: (Long) -> Unit = { mangaID ->
@@ -44,11 +49,19 @@ fun MainScreen() {
         modifier = Modifier.fillMaxSize(),
         bottomBar = {
             if (currentSubScreen == null) {
-                BottomNavigationBar(
-                    onScreenSelected = { screen ->
-                        currentScreen = screen
-                    },
-                )
+                val updates = if (currentScreen == Screen.UPDATES) {
+                    viewModel<UpdatesViewModel>()
+                } else { null }
+                Box(Modifier.pointerInput(updates) {
+                    detectTapGestures(onTap = { updates?.collapse() })
+                }) {
+                    BottomNavigationBar(
+                        onScreenSelected = { screen ->
+                            updates?.collapse()
+                            currentScreen = screen
+                        },
+                    )
+                }
             }
         },
     ) { innerPadding ->
@@ -69,6 +82,13 @@ fun MainScreen() {
                                 currentSubScreen = null
                             },
                         )
+                    }
+                }
+
+                SubScreen.UPDATE_COMPARISON -> {
+                    UpdateComparisonScreen(comparisonLibrary, selectedMangaID ?: 0L) {
+                        selectedMangaID = null
+                        currentSubScreen = null
                     }
                 }
 
@@ -104,6 +124,11 @@ fun MainScreen() {
                     screenStates.SaveableStateProvider(currentScreen.name) {
                         ScreenContent(
                             currentScreen = currentScreen,
+                            onLocal = { library, id ->
+                                comparisonLibrary = library
+                                selectedMangaID = id
+                                currentSubScreen = SubScreen.UPDATE_COMPARISON
+                            },
                             onViewAllClickEvent = {
                                 currentSubScreen = SubScreen.VIEW_ALL
                             },
@@ -121,6 +146,7 @@ fun MainScreen() {
 @Composable
 private fun ScreenContent(
     currentScreen: Screen,
+    onLocal: (String, Long) -> Unit,
     onViewAllClickEvent: () -> Unit,
     onMangaCardClickEvent: (Long) -> Unit,
 ) {
@@ -133,7 +159,7 @@ private fun ScreenContent(
         }
 
         Screen.UPDATES -> {
-            UpdatesScreen()
+            UpdatesScreen(onMangaCardClickEvent, onLocal)
         }
 
         Screen.DISCOVERY -> {

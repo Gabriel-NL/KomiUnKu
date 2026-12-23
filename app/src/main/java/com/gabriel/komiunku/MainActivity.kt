@@ -14,6 +14,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        com.gabriel.komiunku.BackEnd.Versioning.VersionJob.schedule(this)
         enableEdgeToEdge()
 
         setContent {
