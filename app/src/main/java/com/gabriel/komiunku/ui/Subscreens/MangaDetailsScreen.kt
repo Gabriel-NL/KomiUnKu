@@ -22,6 +22,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gabriel.komiunku.ui.Components.MangaCardData
 import com.gabriel.komiunku.ui.ViewModels.LibraryViewModel
 
+import com.gabriel.komiunku.BackEnd.Database.MangaRepository
+import com.gabriel.komiunku.BackEnd.Database.ReadingPlan
+import com.gabriel.komiunku.BackEnd.Database.ReadingTarget
+import com.gabriel.komiunku.settings.AppSettings
+import com.gabriel.komiunku.settings.DisplaySetting
+import com.gabriel.komiunku.ui.Components.ChapterPages
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 // ========== ENUMS ==========
 
 enum class ChapterSortOrder {
@@ -44,15 +54,67 @@ fun MangaDetailsScreen(
     val libraryState by libraryViewModel.state
         .collectAsStateWithLifecycle()
 
-    val manga =
-        libraryState.mangas.firstOrNull {
-            it.mangaID == mangaID
+    val entry = libraryState.catalogue.firstOrNull { it.mangaID == mangaID }
+    val cached = libraryState.mangas.firstOrNull { it.mangaID == mangaID }
+        ?: libraryState.continueReading.firstOrNull { it.mangaID == mangaID }
+    var loaded by remember(entry) { mutableStateOf<MangaCardData?>(null) }
+    var loadingCover by remember(entry) { mutableStateOf(entry != null && cached == null) }
+    LaunchedEffect(entry, cached) {
+        if (entry != null && cached == null) {
+            loaded = libraryViewModel.loadPageCards(context, listOf(entry)).firstOrNull()
         }
+        loadingCover = false
+    }
+    val manga = cached ?: loaded
 
     // ========== INITIALIZATION ==========
 
     LaunchedEffect(Unit) {
         libraryViewModel.loadLibrary(context)
+    }
+
+    val repository = remember { MangaRepository(context.applicationContext) }
+    var plan by remember(mangaID) { mutableStateOf<ReadingPlan?>(null) }
+    var chapterError by remember(mangaID) { mutableStateOf<String?>(null) }
+    var activeChapter by rememberSaveable(mangaID) { mutableStateOf<Int?>(null) }
+    var activePage by rememberSaveable(mangaID) { mutableIntStateOf(1) }
+    val chaptersPerPage = remember {
+        AppSettings.getDisplaySetting(context, DisplaySetting.CHAPTERS_PER_PAGE).coerceAtLeast(1)
+    }
+
+    LaunchedEffect(mangaID, activeChapter == null, entry) {
+        if (activeChapter == null || plan == null) {
+            try {
+                plan = withContext(Dispatchers.IO) { repository.getReadingPlan(mangaID) }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                chapterError = exception.message ?: "Unable to load chapters."
+            }
+        }
+    }
+
+    val currentPlan = plan
+    val chapter = currentPlan?.chapters?.find { it.chapterID == activeChapter }
+    if (chapter != null) {
+        key(mangaID, chapter.chapterID) {
+            ReaderScreen(
+                mangaID = mangaID,
+                title = manga?.mangaName ?: "Reader",
+                chapter = chapter,
+                chapters = currentPlan.chapters,
+                initialPage = activePage,
+                onChangeCover = { preview ->
+                    libraryViewModel.changeCover(context.applicationContext, mangaID, preview)
+                },
+                onChapter = { next ->
+                    activePage = 1
+                    activeChapter = next.chapterID
+                },
+                onBackClickEvent = { activeChapter = null },
+            )
+        }
+        return
     }
 
     BackHandler {
@@ -68,9 +130,14 @@ fun MangaDetailsScreen(
             onBackClickEvent = onBackClickEvent,
         )
 
-        if (manga != null) {
-            MangaDetailsContent(manga)
-        } else if (libraryState.isLoading) {
+        if (chapterError != null) {
+            Text(chapterError.orEmpty())
+        } else if (manga != null && currentPlan != null) {
+            MangaDetailsContent(manga, currentPlan, chaptersPerPage) { target ->
+                activePage = target.page
+                activeChapter = target.chapter.chapterID
+            }
+        } else if (libraryState.isLoading || loadingCover || currentPlan == null) {
             CircularProgressIndicator()
         } else {
             Text("Manga unavailable.")
@@ -81,24 +148,29 @@ fun MangaDetailsScreen(
 // ========== COMPONENTS ==========
 
 @Composable
-private fun MangaDetailsContent(manga: MangaCardData) {
+private fun MangaDetailsContent(
+    manga: MangaCardData,
+    plan: ReadingPlan,
+    chaptersPerPage: Int,
+    onRead: (ReadingTarget) -> Unit,
+) {
     Column(
         modifier =
             DetailsStyle.content
                 .verticalScroll(rememberScrollState()),
         verticalArrangement = DetailsStyle.spacing,
     ) {
-        MangaInformation(manga)
+        MangaInformation(manga, plan.chapters.size)
 
         MangaDescription()
 
         MangaTags()
 
-        ReadingControls()
+        ReadingControls(plan, onRead)
 
         HorizontalDivider()
 
-        ChaptersSection()
+        ChaptersSection(plan, chaptersPerPage, onRead)
 
         HorizontalDivider()
 
@@ -194,7 +266,7 @@ private fun DetailsHeader(onBackClickEvent: () -> Unit) {
 }
 
 @Composable
-private fun MangaInformation(manga: MangaCardData) {
+private fun MangaInformation(manga: MangaCardData, chapterCount: Int) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -219,7 +291,7 @@ private fun MangaInformation(manga: MangaCardData) {
             Text("Author: Unknown")
             Text("Artist: Unknown")
             Text("Status: Unknown")
-            Text("Chapters: —")
+            Text("Chapters: $chapterCount")
         }
     }
 }
@@ -245,14 +317,14 @@ private fun MangaTags() {
 }
 
 @Composable
-private fun ReadingControls() {
+private fun ReadingControls(plan: ReadingPlan, onRead: (ReadingTarget) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         OutlinedButton(
-            onClick = {},
-            enabled = false,
+            onClick = { plan.first?.let(onRead) },
+            enabled = plan.first != null,
             modifier = Modifier.weight(0.7f),
             contentPadding = PaddingValues(4.dp),
         ) {
@@ -260,8 +332,8 @@ private fun ReadingControls() {
         }
 
         OutlinedButton(
-            onClick = {},
-            enabled = false,
+            onClick = { plan.lastUnread?.let(onRead) },
+            enabled = plan.lastUnread != null,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(4.dp),
         ) {
@@ -269,8 +341,8 @@ private fun ReadingControls() {
         }
 
         Button(
-            onClick = {},
-            enabled = false,
+            onClick = { plan.resume?.let(onRead) },
+            enabled = plan.resume != null,
             modifier = Modifier.weight(1.4f),
             contentPadding = PaddingValues(4.dp),
         ) {
@@ -280,7 +352,11 @@ private fun ReadingControls() {
 }
 
 @Composable
-private fun ChaptersSection() {
+private fun ChaptersSection(
+    plan: ReadingPlan,
+    chaptersPerPage: Int,
+    onRead: (ReadingTarget) -> Unit,
+) {
     var sortOrder by rememberSaveable {
         mutableStateOf(ChapterSortOrder.LOWEST)
     }
@@ -321,7 +397,7 @@ private fun ChaptersSection() {
             }
         }
 
-        Text("Chapter list")
+        ChapterPages(plan, chaptersPerPage, sortOrder == ChapterSortOrder.NEWEST, onRead)
     }
 }
 

@@ -29,7 +29,7 @@ object MainFolderManager {
             CBZ_DIRECTORY_NAME,
         )
 
-    private fun getOrCreateDirectory(
+    internal fun getOrCreateDirectory(
         context: Context,
         mainFolderUri: Uri,
         directoryName: String,

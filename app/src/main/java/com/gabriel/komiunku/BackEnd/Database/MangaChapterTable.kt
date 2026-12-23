@@ -11,6 +11,8 @@ object MangaChapterTable {
         CREATE TABLE IF NOT EXISTS MangaChapter (
             MangaID INTEGER NOT NULL,
             ChapterID INTEGER NOT NULL,
+            ChapterNumber TEXT NOT NULL,
+            ReadingOrder INTEGER NOT NULL,
             ChapterFileLocation TEXT NOT NULL,
             IsRead INTEGER NOT NULL DEFAULT 0
                 CHECK (IsRead IN (0, 1)),

@@ -2,25 +2,118 @@ package com.gabriel.komiunku.ui.Screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.gabriel.komiunku.ui.Components.MangaCardData
 import com.gabriel.komiunku.ui.Components.PaginationControls
+import com.gabriel.komiunku.ui.Components.mangaGridItems
+import com.gabriel.komiunku.ui.ViewModels.LibraryViewModel
+import com.gabriel.komiunku.ui.ViewModels.MangaCatalogueEntry
+import kotlinx.coroutines.CancellationException
+
+private const val MANGAS_PER_PAGE = 30
+
+internal enum class MangaSort(val label: String) {
+    NAME("Name"),
+    CHAPTERS("Chapters"),
+    UPDATES("Updates"),
+    RECENT("Recent"),
+}
+
+internal fun List<MangaCatalogueEntry>.sortedCatalogue(
+    mode: MangaSort,
+    recent: Map<Long, Int>,
+): List<MangaCatalogueEntry> {
+    val byName = compareBy<MangaCatalogueEntry, String>(String.CASE_INSENSITIVE_ORDER) { it.mangaName }
+        .thenBy { it.mangaID }
+    val order = when (mode) {
+        MangaSort.NAME -> byName
+        MangaSort.CHAPTERS -> compareByDescending<MangaCatalogueEntry> { it.chapterCount }.then(byName)
+        MangaSort.UPDATES -> compareByDescending<MangaCatalogueEntry> { it.lastUpdated }.then(byName)
+        MangaSort.RECENT -> compareBy<MangaCatalogueEntry> { recent[it.mangaID] ?: Int.MAX_VALUE }.then(byName)
+    }
+    return sortedWith(order)
+}
+
+internal enum class TagMode { INCLUDE, EXCLUDE }
+
+internal fun Map<String, TagMode>.cycle(tag: String): Map<String, TagMode> =
+    when (this[tag]) {
+        null -> this + (tag to TagMode.INCLUDE)
+        TagMode.INCLUDE -> this + (tag to TagMode.EXCLUDE)
+        TagMode.EXCLUDE -> this - tag
+    }
+
+internal fun Map<String, TagMode>.matchesTags(tags: Set<String>): Boolean =
+    all { (tag, mode) -> (tag in tags) == (mode == TagMode.INCLUDE) }
 
 // ========== SCREENS ==========
 
 @Composable
-fun AllMangasScreen(onBackClickEvent: () -> Unit) {
+fun AllMangasScreen(
+    libraryViewModel: LibraryViewModel = viewModel(),
+    onMangaCardClickEvent: (Long) -> Unit,
+    onBackClickEvent: () -> Unit,
+) {
+    val libraryState by libraryViewModel.state
+        .collectAsStateWithLifecycle()
+    val tags = remember(libraryState.catalogue, libraryState.tagsByManga) {
+        libraryState.catalogue.flatMap { libraryState.tagsByManga[it.mangaID].orEmpty() }
+            .distinct().sorted()
+    }
+    var applied by rememberSaveable { mutableStateOf(hashMapOf<String, TagMode>()) }
+    var sort by rememberSaveable { mutableStateOf(MangaSort.NAME) }
+    val appContext = LocalContext.current.applicationContext
+    val recent by produceState<Map<Long, Int>?>(null, sort, libraryState.catalogue) {
+        if (sort == MangaSort.RECENT) {
+            try {
+                value = libraryViewModel.readingOrder(appContext, libraryState.catalogue)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("AllMangas", "Unable to read history", error)
+                android.widget.Toast.makeText(appContext, "Reading history unavailable", android.widget.Toast.LENGTH_SHORT).show()
+                value = emptyMap()
+            }
+        } else {
+            value = null
+        }
+    }
+    val catalogue = remember(libraryState.catalogue, libraryState.tagsByManga, applied, sort, recent) {
+        libraryState.catalogue.filter {
+            applied.matchesTags(libraryState.tagsByManga[it.mangaID].orEmpty())
+        }.sortedCatalogue(sort, recent.orEmpty())
+    }
+
     val pagerState =
         rememberPagerState(
             initialPage = 0,
-            pageCount = { 14 },
+            pageCount = {
+                ((catalogue.size + MANGAS_PER_PAGE - 1) / MANGAS_PER_PAGE)
+                    .coerceAtLeast(1)
+            },
         )
     BackHandler {
         onBackClickEvent()
@@ -33,7 +126,24 @@ fun AllMangasScreen(onBackClickEvent: () -> Unit) {
             onBackClickEvent = onBackClickEvent,
         )
 
-        OrganizationOptions()
+        OrganizationOptions(tags, applied, sort, onSort = { mode ->
+            if (mode != sort) {
+                pagerState.requestScrollToPage(0)
+                sort = mode
+            }
+        }) { selection ->
+            if (selection != applied) {
+                pagerState.requestScrollToPage(0)
+                applied = HashMap(selection)
+            }
+        }
+
+        if (catalogue.isEmpty() && applied.isNotEmpty() && !libraryState.isLoading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No mangas match these filters.")
+            }
+            return@Column
+        }
 
         HorizontalPager(
             state = pagerState,
@@ -42,15 +152,46 @@ fun AllMangasScreen(onBackClickEvent: () -> Unit) {
                     .fillMaxWidth()
                     .weight(1f),
         ) { page ->
-
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
+            val gridState = key(applied, sort) { rememberLazyGridState() }
+            val context = LocalContext.current
+            val entries =
+                remember(catalogue, page) {
+                    val start = (page * MANGAS_PER_PAGE).coerceAtMost(catalogue.size)
+                    catalogue.subList(start, minOf(start + MANGAS_PER_PAGE, catalogue.size))
+                }
+            val waitingForHistory = sort == MangaSort.RECENT && recent == null
+            val cards by produceState<List<MangaCardData>?>(
+                initialValue = null,
+                key1 = entries,
+                key2 = waitingForHistory,
             ) {
-                Text(
-                    text = "Page ${page + 1}",
-                    fontSize = 32.sp,
-                )
+                value = null
+                if (!waitingForHistory) {
+                    value = libraryViewModel.loadPageCards(context, entries)
+                }
+            }
+
+            val loadedCards = cards
+            if (waitingForHistory || loadedCards == null || libraryState.isLoading) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(120.dp),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    mangaGridItems(
+                        mangas = loadedCards,
+                        onMangaCardClickEvent = onMangaCardClickEvent,
+                    )
+                }
             }
         }
 
@@ -86,23 +227,125 @@ private fun Header(onBackClickEvent: () -> Unit) {
 }
 
 @Composable
-private fun OrganizationOptions() {
+private fun OrganizationOptions(
+    tags: List<String>,
+    applied: Map<String, TagMode>,
+    sort: MangaSort,
+    onSort: (MangaSort) -> Unit,
+    onApply: (Map<String, TagMode>) -> Unit,
+) {
     Row(
         modifier = AllMangasStyle.options,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        OutlinedButton(
-            onClick = {},
-            enabled = false,
-        ) {
-            Text("Sort ▼")
-        }
+        SortMenu(sort, onSort)
 
-        OutlinedButton(
-            onClick = {},
-            enabled = false,
+        TagFilter(tags, applied, onApply)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SortMenu(applied: MangaSort, onApply: (MangaSort) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(applied) }
+    Box {
+        OutlinedButton(onClick = {
+            draft = applied
+            expanded = true
+        }) {
+            Text("Sort: ${applied.label} ▼")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.width(272.dp),
         ) {
-            Text("Filter ▼")
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
+                    for (mode in MangaSort.entries) {
+                        FilterChip(
+                            selected = draft == mode,
+                            onClick = { draft = mode },
+                            label = { Text(mode.label) },
+                        )
+                    }
+                }
+                HorizontalDivider()
+                Button(
+                    modifier = Modifier.align(Alignment.End),
+                    onClick = {
+                        onApply(draft)
+                        expanded = false
+                    },
+                ) { Text("Apply") }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagFilter(
+    tags: List<String>,
+    applied: Map<String, TagMode>,
+    onApply: (Map<String, TagMode>) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf(applied) }
+    Box {
+        OutlinedButton(onClick = {
+            draft = applied
+            expanded = true
+        }) {
+            Text(if (applied.isEmpty()) "Filter ▼" else "Filter (${applied.size}) ▼")
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.width(320.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                if (tags.isEmpty()) {
+                    Text("No tags available in this library.")
+                } else {
+                    Text("Tap to cycle: + Include, − Exclude, Clear")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp)
+                            .verticalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        for (tag in tags) {
+                            val mode = draft[tag]
+                            val label = when (mode) {
+                                TagMode.INCLUDE -> "+ $tag"
+                                TagMode.EXCLUDE -> "− $tag"
+                                null -> tag
+                            }
+                            FilterChip(
+                                selected = mode != null,
+                                onClick = { draft = draft.cycle(tag) },
+                                label = { Text(label) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = if (mode == TagMode.EXCLUDE) {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    },
+                                ),
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider()
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    TextButton(onClick = { draft = emptyMap() }) { Text("Clear all") }
+                    Button(onClick = {
+                        onApply(draft)
+                        expanded = false
+                    }) { Text("Apply") }
+                }
+            }
         }
     }
 }

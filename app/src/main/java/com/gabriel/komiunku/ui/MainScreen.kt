@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
@@ -25,6 +26,15 @@ fun MainScreen() {
     }
     var selectedMangaID by rememberSaveable {
         mutableStateOf<Long?>(null)
+    }
+    var detailsOrigin by rememberSaveable {
+        mutableStateOf<SubScreen?>(null)
+    }
+    val screenStates = rememberSaveableStateHolder()
+    val openDetails: (Long) -> Unit = { mangaID ->
+        detailsOrigin = currentSubScreen
+        selectedMangaID = mangaID
+        currentSubScreen = SubScreen.MANGA_DETAILS
     }
 
     // ========== LAYOUT ==========
@@ -50,11 +60,15 @@ fun MainScreen() {
         ) {
             when (currentSubScreen) {
                 SubScreen.VIEW_ALL -> {
-                    AllMangasScreen(
-                        onBackClickEvent = {
-                            currentSubScreen = null
-                        },
-                    )
+                    screenStates.SaveableStateProvider(SubScreen.VIEW_ALL.name) {
+                        AllMangasScreen(
+                            onMangaCardClickEvent = openDetails,
+                            onBackClickEvent = {
+                                screenStates.removeState(SubScreen.VIEW_ALL.name)
+                                currentSubScreen = null
+                            },
+                        )
+                    }
                 }
 
                 SubScreen.MANGA_DETAILS -> {
@@ -64,7 +78,8 @@ fun MainScreen() {
                         MangaDetailsScreen(
                             mangaID = mangaID,
                             onBackClickEvent = {
-                                currentSubScreen = null
+                                currentSubScreen = detailsOrigin
+                                detailsOrigin = null
                                 selectedMangaID = null
                             },
                         )
@@ -74,16 +89,15 @@ fun MainScreen() {
                 }
 
                 else -> {
-                    ScreenContent(
-                        currentScreen = currentScreen,
-                        onViewAllClickEvent = {
-                            currentSubScreen = SubScreen.VIEW_ALL
-                        },
-                        onMangaCardClickEvent = { mangaID ->
-                            selectedMangaID = mangaID
-                            currentSubScreen = SubScreen.MANGA_DETAILS
-                        },
-                    )
+                    screenStates.SaveableStateProvider(currentScreen.name) {
+                        ScreenContent(
+                            currentScreen = currentScreen,
+                            onViewAllClickEvent = {
+                                currentSubScreen = SubScreen.VIEW_ALL
+                            },
+                            onMangaCardClickEvent = openDetails,
+                        )
+                    }
                 }
             }
         }

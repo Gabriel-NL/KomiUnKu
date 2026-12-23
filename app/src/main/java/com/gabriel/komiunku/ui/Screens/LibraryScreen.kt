@@ -5,13 +5,13 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,7 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.gabriel.komiunku.settings.AppSettings
-import com.gabriel.komiunku.ui.Components.MangaCard
+import com.gabriel.komiunku.ui.Components.mangaGridItems
 import com.gabriel.komiunku.ui.Components.MangaCardData
 import com.gabriel.komiunku.ui.Components.MangaRow
 import com.gabriel.komiunku.ui.Components.ViewAllCard
@@ -47,6 +47,10 @@ fun LibraryScreen(
         libraryViewModel.loadLibrary(context)
     }
 
+    LaunchedEffect(libraryState.catalogue) {
+        libraryViewModel.refreshReadingHistory(context.applicationContext)
+    }
+
     // ========== LAYOUT ==========
 
     when {
@@ -68,6 +72,7 @@ fun LibraryScreen(
 
         else -> {
             LibraryContent(
+                continueReading = libraryState.continueReading,
                 allMangas = libraryState.mangas,
                 onViewAllClickEvent = onViewAllClickEvent,
                 onMangaCardClickEvent = onMangaCardClickEvent,
@@ -78,7 +83,7 @@ fun LibraryScreen(
 
 @Composable
 private fun LibraryContent(
-    continueReading: List<MangaCardData> = emptyList(),
+    continueReading: List<MangaCardData>,
     allMangas: List<MangaCardData> = emptyList(),
     onViewAllClickEvent: () -> Unit = {},
     onMangaCardClickEvent: (Long) -> Unit,
@@ -106,15 +111,17 @@ private fun LibraryContent(
         item(
             span = { GridItemSpan(maxLineSpan) },
         ) {
-            MangaRow(
-                mangas = continueReading,
-                onMangaCardClickEvent = onMangaCardClickEvent,
-                trailingContent = {
-                    ViewAllCard(
-                        onViewAllClickEvent = onViewAllClickEvent,
-                    )
-                },
-            )
+            key(continueReading.firstOrNull()?.mangaID) {
+                MangaRow(
+                    mangas = continueReading,
+                    onMangaCardClickEvent = onMangaCardClickEvent,
+                    trailingContent = {
+                        ViewAllCard(
+                            onViewAllClickEvent = onViewAllClickEvent,
+                        )
+                    },
+                )
+            }
         }
         allMangasSection(
             mangas = allMangas,
@@ -142,22 +149,10 @@ private fun LazyGridScope.allMangasSection(
         )
     }
 
-    items(
-        items = mangas.take(AppSettings.ALLMANGASDisplayLIMIT),
-        key = { manga -> manga.mangaID },
-    ) { manga ->
-        Box(
-            contentAlignment = Alignment.Center,
-        ) {
-            MangaCard(
-                mangaName = manga.mangaName,
-                cover = manga.cover,
-                onMangaCardClickEvent = {
-                    onMangaCardClickEvent(manga.mangaID)
-                },
-            )
-        }
-    }
+    mangaGridItems(
+        mangas = mangas.take(AppSettings.ALLMANGASDisplayLIMIT),
+        onMangaCardClickEvent = onMangaCardClickEvent,
+    )
 
     item(
         span = { GridItemSpan(maxLineSpan) },

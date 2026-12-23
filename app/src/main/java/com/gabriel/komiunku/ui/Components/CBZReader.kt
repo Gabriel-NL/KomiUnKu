@@ -4,6 +4,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 
 // ========== READERS ==========
@@ -27,7 +29,25 @@ object CBZReader {
     fun getCover(
         context: Context,
         fileUri: Uri,
+        coverUri: Uri? = null,
     ): Bitmap? {
+        if (coverUri != null) {
+            try {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(coverUri)?.use {
+                    BitmapFactory.decodeStream(it, null, bounds)
+                }
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    bounds.inJustDecodeBounds = false
+                    bounds.inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight)
+                    context.contentResolver.openInputStream(coverUri)?.use {
+                        BitmapFactory.decodeStream(it, null, bounds)?.let { image -> return image }
+                    }
+                }
+            } catch (exception: Exception) {
+                android.util.Log.w("CBZReader", "Falling back to first chapter", exception)
+            }
+        }
         val options = BitmapFactory.Options()
 
         options.inJustDecodeBounds = true
@@ -47,6 +67,33 @@ object CBZReader {
         options.inJustDecodeBounds = false
 
         return decodeFirstImage(context, fileUri, options)
+    }
+
+    fun pages(archive: ZipFile): List<ZipEntry> =
+        archive
+            .entries()
+            .asSequence()
+            .filter { entry ->
+                !entry.isDirectory && !entry.name.startsWith("__MACOSX/") &&
+                    !entry.name.substringAfterLast('/').startsWith(".") &&
+                    entry.name.substringAfterLast('.', "").lowercase() in supportedExtensions
+            }.toList()
+
+    fun decodePage(
+        archive: ZipFile,
+        entry: ZipEntry,
+    ): Bitmap {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        archive.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, options) }
+        require(options.outWidth > 0 && options.outHeight > 0) { "Invalid page image." }
+        options.inJustDecodeBounds = false
+        options.inSampleSize = 1
+        while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 2560) {
+            options.inSampleSize *= 2
+        }
+        return archive.getInputStream(entry).use {
+            BitmapFactory.decodeStream(it, null, options) ?: error("Unable to decode page.")
+        }
     }
 
     // ========== HELPERS ==========

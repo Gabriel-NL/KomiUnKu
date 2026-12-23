@@ -1,4 +1,31 @@
 {
+    "tasks": {
+        "version": "2.0.0",
+        "tasks": [
+            {
+                "label": "KomiUnKu: Build and run local emulator",
+                "type": "shell",
+                "command": ".\\StartEmulator.bat",
+                "options": { "cwd": "${workspaceFolder:Root}" },
+                "problemMatcher": []
+            },
+            {
+                "label": "KomiUnKu: Stop local emulator",
+                "type": "shell",
+                "command": ".\\StartEmulator.bat --stop",
+                "options": { "cwd": "${workspaceFolder:Root}" },
+                "problemMatcher": []
+            }
+        ]
+    },
+    "settings": {
+        "adbMirror.adbPath": "C:\\Users\\Gabriel\\AppData\\Local\\Android\\Sdk\\platform-tools\\adb.exe",
+        "adbMirror.serverPort": 8888,
+        "files.watcherExclude": {
+            "**/VirtualDevices/**": true,
+            "**/*.avd/**": true
+        }
+    },
     "folders": [
         {
             "name": "Source Code",
@@ -19,6 +46,10 @@
         {
             "name": "Gradle",
             "path": "app"
+        },
+        {
+            "name": "VirtualDevices",
+            "path": "VirtualDevices"
         },
         {
             "name": "Root",
