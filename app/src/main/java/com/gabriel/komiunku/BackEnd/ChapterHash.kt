@@ -29,12 +29,14 @@ internal object ChapterHash {
         return "v1:" + digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    fun read(context: Context, file: ComicLibrary.Child, force: Boolean): String? {
+    fun read(
+        context: Context, file: ComicLibrary.Child, force: Boolean, verifyImages: Boolean = false,
+    ): String? {
         val cache = context.getSharedPreferences("page-hash-v1", Context.MODE_PRIVATE)
         val key = file.uri.toString()
         val stamp = "${file.modified}:${file.size}:"
         val cached = cache.getString(key, null)
-        if (!force && file.modified > 0 && file.size > 0 && cached?.startsWith(stamp) == true) {
+        if (!verifyImages && !force && file.modified > 0 && file.size > 0 && cached?.startsWith(stamp) == true) {
             return cached.removePrefix(stamp)
         }
         return try {
@@ -43,7 +45,18 @@ internal object ChapterHash {
                 checkNotNull(context.contentResolver.openInputStream(file.uri)).use { input ->
                     temp.outputStream().use { input.copyTo(it) }
                 }
-                ZipFile(temp).use { calculate(it) }.also {
+                ZipFile(temp).use { archive ->
+                    if (verifyImages) {
+                        for (page in CBZReader.pages(archive)) {
+                            archive.getInputStream(page).use { stream ->
+                                val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                                android.graphics.BitmapFactory.decodeStream(stream, null, bounds)
+                                require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Invalid page image." }
+                            }
+                        }
+                    }
+                    calculate(archive)
+                }.also {
                     cache.edit().putString(key, stamp + it).apply()
                 }
             } finally {

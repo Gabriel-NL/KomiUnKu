@@ -42,7 +42,7 @@ internal fun label(name: String) = when (name) {
     "Summary" -> "Description"
     "OfficialName" -> "Official name"
     "AlternativeNames" -> "Alternative names"
-    else -> name
+    else -> if (name.startsWith("Merge:")) { "Chapter added" } else if (name.startsWith("Import:")) { "Imported data" } else { name }
 }
 
 internal fun localRows(

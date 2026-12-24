@@ -63,7 +63,7 @@ object ComicInfoManager {
         return serialize(root)
     }
 
-    private fun serialize(root: Element): ByteArray {
+    internal fun serialize(root: Element): ByteArray {
         return ByteArrayOutputStream().use { output ->
             val transformer = TransformerFactory.newInstance().newTransformer()
             transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-8")

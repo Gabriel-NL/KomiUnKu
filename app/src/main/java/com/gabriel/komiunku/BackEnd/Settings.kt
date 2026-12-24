@@ -10,16 +10,19 @@ import android.net.Uri
 enum class DisplaySetting(
     val key: String,
     val defaultValue: Int,
+    val step: Int = 1,
+    val minimum: Int = step,
 ) {
-    CONTINUE_READING_LIMIT("ContinueReadingLimit", 9),
-    ALL_MANGAS_LIMIT("AllMangasLimit", 30),
-    CHAPTERS_PER_PAGE("ChaptersPerPage", 10),
+    CONTINUE_READING_LIMIT("ContinueReadingLimit", 9, minimum = 4),
+    SUGGESTIONS_LIMIT("AllMangasLimit", 24, 4),
+    CHAPTERS_PER_PAGE("ChaptersPerPage", 10);
+
+    fun accepts(value: Int) = value >= minimum && value % step == 0
 }
 
 object AppSettings {
     // ========== DISPLAY LIMITS ==========
 
-    var ALLMANGASDisplayLIMIT: Int = 30
     private const val PREFERENCES_NAME = "AppSettings"
     private const val MAIN_FOLDER_KEY = "MainFolder"
 
@@ -30,7 +33,7 @@ object AppSettings {
         setting: DisplaySetting,
         value: Int,
     ) {
-        require(value > 0)
+        require(setting.accepts(value))
 
         val preferences =
             context.getSharedPreferences(
@@ -108,9 +111,11 @@ object AppSettings {
                 Context.MODE_PRIVATE,
             )
 
-        return preferences.getInt(
-            setting.key,
-            setting.defaultValue,
-        )
+        val value = preferences.getInt(setting.key, setting.defaultValue)
+        return if (setting.accepts(value)) {
+            value
+        } else {
+            setting.defaultValue
+        }
     }
 }

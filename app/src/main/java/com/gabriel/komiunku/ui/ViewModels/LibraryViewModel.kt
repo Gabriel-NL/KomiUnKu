@@ -1,6 +1,10 @@
 package com.gabriel.komiunku.ui.ViewModels
 
 import android.content.Context
+import com.gabriel.komiunku.BackEnd.MangaMerge
+import com.gabriel.komiunku.BackEnd.MergeJournal
+import com.gabriel.komiunku.BackEnd.MergeOptions
+import com.gabriel.komiunku.BackEnd.MergePreview
 import android.graphics.Bitmap
 import com.gabriel.komiunku.BackEnd.LibraryBook
 import com.gabriel.komiunku.BackEnd.PackageConversion
@@ -56,6 +60,8 @@ data class LibraryState(
     val tagsByManga: Map<Long, Set<String>> = emptyMap(),
     val continueReading: List<MangaCardData> = emptyList(),
     val mangas: List<MangaCardData> = emptyList(),
+    val longestUnread: List<MangaCardData> = emptyList(),
+    val oldestUpdates: List<MangaCardData> = emptyList(),
     val catalogue: List<MangaCatalogueEntry> = emptyList(),
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -81,6 +87,51 @@ class LibraryViewModel : ViewModel() {
     private val coversCache = object : android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
+
+    internal suspend fun <T> storage(
+        context: Context, refresh: Boolean = false,
+        action: com.gabriel.komiunku.BackEnd.BinOperations.() -> T,
+    ): T = withContext(Dispatchers.IO + NonCancellable) {
+        val app = context.applicationContext
+        val root = checkNotNull(AppSettings.getMainFolder(app)) { "Choose a main folder first." }
+        lock.withLock {
+            MergeJournal(app, root).recover()
+            val result = com.gabriel.komiunku.BackEnd.BinOperations(app, root).action()
+            if (refresh && root == loadedFolder) {
+                coversCache.evictAll()
+                _state.value = loadMangaCards(app, root)
+            }
+            result
+        }
+    }
+
+    internal suspend fun previewMerge(context: Context, destination: Long, source: Long): MergePreview =
+        withContext(Dispatchers.IO) {
+            lock.withLock {
+                val catalogue = state.value.catalogue
+                MangaMerge(context.applicationContext, checkNotNull(loadedFolder)).preview(
+                    catalogue.single { it.mangaID == destination }, catalogue.single { it.mangaID == source },
+                )
+            }
+        }
+
+    internal suspend fun merge(context: Context, preview: MergePreview, options: MergeOptions) =
+        withContext(NonCancellable) {
+            val app = context.applicationContext
+            lock.withLock {
+                val root = checkNotNull(loadedFolder)
+                val catalogue = state.value.catalogue
+                withContext(Dispatchers.IO) {
+                    MangaMerge(app, root).execute(
+                        catalogue.single { it.mangaID == preview.destination.id },
+                        catalogue.single { it.mangaID == preview.source.id }, preview, options,
+                    )
+                }
+                coversCache.evictAll()
+                val updated = loadMangaCards(app, root)
+                if (loadedFolder == root) { _state.value = updated }
+            }
+        }
 
     suspend fun changeMangaTags(context: Context, mangaID: Long, tags: Set<String>) {
         refresh(context, mangaID, transform = { ComicInfoManager.rewriteTags(it, normalizeTags(tags)) })
@@ -124,6 +175,7 @@ class LibraryViewModel : ViewModel() {
             val conversion = PackageConversion(app, root)
             val book = withContext(Dispatchers.IO) {
                 val repository = MangaRepository(app)
+                MergeJournal(app, root).recover()
                 val versions = VersionStore(app, root)
                 versions.prepare()
                 val folder = entry.mangaFolder
@@ -215,19 +267,6 @@ class LibraryViewModel : ViewModel() {
             return
         }
         if (!forceRefresh && sameRoot && _state.value.errorMessage == null) {
-            viewModelScope.launch {
-                lock.withLock {
-                    val current = _state.value
-                    val limit = AppSettings.getDisplaySetting(applicationContext, DisplaySetting.ALL_MANGAS_LIMIT)
-                    if (current.mangas.size != minOf(current.catalogue.size, limit)) {
-                        val preview = loadPageCards(applicationContext, current.catalogue, limit)
-                        if (loadedFolder == mainFolder) {
-                            _state.value = _state.value.copy(mangas = preview)
-                            refreshReadingHistory(applicationContext)
-                        }
-                    }
-                }
-            }
             return
         }
         loadingJob?.cancel()
@@ -244,6 +283,7 @@ class LibraryViewModel : ViewModel() {
                 lock.withLock {
                     coversCache.evictAll()
                     val versionError = withContext(Dispatchers.IO) {
+                        MergeJournal(applicationContext, mainFolder).recover()
                         try {
                             VersionStore(applicationContext, mainFolder).prepare()
                             null
@@ -322,6 +362,53 @@ class LibraryViewModel : ViewModel() {
         }
     }
 
+    private suspend fun buildSections(
+        context: Context,
+        base: LibraryState,
+        day: java.time.LocalDate,
+    ): LibraryState = withContext(Dispatchers.IO) {
+        fun limit(key: DisplaySetting) = AppSettings.getDisplaySetting(context, key)
+        val dates = MangaRepository(context).shelfDates()
+        val grid = dailySuggestions(base.catalogue, day, limit(DisplaySetting.SUGGESTIONS_LIMIT))
+        val rowLimit = limit(DisplaySetting.CONTINUE_READING_LIMIT)
+        val unread = oldestFirst(base.catalogue, dates, true, rowLimit)
+        val outdated = oldestFirst(base.catalogue, dates, false, rowLimit)
+        val selected = (grid + unread + outdated).distinctBy { it.mangaID }
+        val cards = loadPageCards(context, selected).associateBy { it.mangaID }
+        fun resolve(items: List<MangaCatalogueEntry>) = items.mapNotNull { cards[it.mangaID] }
+        base.copy(
+            mangas = resolve(grid),
+            longestUnread = resolve(unread),
+            oldestUpdates = resolve(outdated),
+        )
+    }
+
+    suspend fun refreshSections(context: Context) {
+        try {
+            refreshLocked(context)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            Log.w("LibraryViewModel", "Could not refresh sections", failure)
+        }
+    }
+
+    private suspend fun refreshLocked(context: Context) {
+        lock.withLock {
+            val base = _state.value
+            if (base.catalogue.isEmpty() || base.isLoading || base.isRefreshing) { return@withLock }
+            val root = loadedFolder
+            val result = buildSections(context, base, java.time.LocalDate.now())
+            val current = _state.value
+            if (root == loadedFolder && current.catalogue == base.catalogue && !current.isLoading) {
+                _state.value = current.copy(
+                    mangas = result.mangas,
+                    longestUnread = result.longestUnread,
+                    oldestUpdates = result.oldestUpdates,
+                )
+            }
+        }
+    }
     suspend fun loadPageCards(
         context: Context,
         entries: List<MangaCatalogueEntry>,
@@ -384,11 +471,13 @@ class LibraryViewModel : ViewModel() {
             val savedNames = repository.getOfficialNames()
             val failedFolders = mutableSetOf<String>()
             val warnings = mutableListOf<String>()
+            MainFolderManager.ensureNoMedia(context, mainFolder)?.let { warnings.add(it) }
             val scanned = ComicLibrary.scan(context, cbzDirectory) { uri, reason ->
                 failedFolders.add(uri.toString())
                 warnings.add(reason)
             }
-            check(scanned.isNotEmpty() || _state.value.catalogue.isEmpty()) {
+            com.gabriel.komiunku.BackEnd.BinOperations(context, mainFolder).reconcile(scanned)
+            check(scanned.isNotEmpty() || _state.value.catalogue.none { repository.location(it.mangaID) != null }) {
                 warnings.firstOrNull() ?: "Scan returned no files. Check folder access and retry."
             }
             val conversion = PackageConversion(context, mainFolder)
@@ -410,13 +499,13 @@ class LibraryViewModel : ViewModel() {
                 }
             }
             conversion.warning?.let { warnings.add(it) }
-            LibraryState(
-                mangas = loadPageCards(context, catalogue, AppSettings.getDisplaySetting(context, DisplaySetting.ALL_MANGAS_LIMIT)),
+            val base = LibraryState(
                 catalogue = catalogue,
                 tagsByManga = repository.getTagsByManga(),
                 aliasesByManga = repository.aliases(),
                 errorMessage = warnings.takeIf { it.isNotEmpty() }?.joinToString("\n"),
                 hasMainFolder = true,
             )
+            buildSections(context, base, java.time.LocalDate.now())
         }
 }

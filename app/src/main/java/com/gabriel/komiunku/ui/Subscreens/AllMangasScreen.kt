@@ -21,6 +21,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,6 +83,19 @@ internal fun Map<String, TagMode>.matchesTags(tags: Set<String>): Boolean =
 internal fun Map<String, TagMode>.availableFilters(tags: Set<String>): Map<String, TagMode> =
     filterKeys { it in tags }
 
+internal fun authorOptions(credits: List<String>): Map<String, String> =
+    credits.map { it.trim() }.filter { it.isNotBlank() }
+        .distinctBy { it.searchKey() }
+        .sortedBy { it.searchKey() }
+        .associateBy { it.searchKey() }
+
+internal fun Map<String, TagMode>.matchesAuthor(credit: String): Boolean =
+    when (this[credit.searchKey()]) {
+        TagMode.INCLUDE -> true
+        TagMode.EXCLUDE -> false
+        null -> TagMode.INCLUDE !in values
+    }
+
 // ========== SCREENS ==========
 
 @Composable
@@ -94,10 +108,14 @@ fun AllMangasScreen(
         .collectAsStateWithLifecycle()
     val tags = remember(libraryState.catalogue, libraryState.tagsByManga) {
         libraryState.catalogue.flatMap { libraryState.tagsByManga[it.mangaID].orEmpty() }
-            .distinct().sorted()
+            .distinct().sorted().associateWith { it }
+    }
+    val authors = remember(libraryState.catalogue) {
+        authorOptions(libraryState.catalogue.map { it.info.author })
     }
     var query by rememberSaveable { mutableStateOf("") }
     var applied by rememberSaveable { mutableStateOf(hashMapOf<String, TagMode>()) }
+    var appliedAuthors by rememberSaveable { mutableStateOf(hashMapOf<String, TagMode>()) }
     var sort by rememberSaveable { mutableStateOf(MangaSort.NAME) }
     val appContext = LocalContext.current.applicationContext
     LaunchedEffect(appContext) { libraryViewModel.loadLibrary(appContext) }
@@ -116,11 +134,12 @@ fun AllMangasScreen(
             value = null
         }
     }
-    val catalogue = remember(libraryState.catalogue, libraryState.tagsByManga, libraryState.aliasesByManga, query, applied, sort, recent) {
+    val catalogue = remember(libraryState.catalogue, libraryState.tagsByManga, libraryState.aliasesByManga, query, applied, appliedAuthors, sort, recent) {
         val needle = query.searchKey()
         libraryState.catalogue.filter {
             matchesQuery(it.mangaName, libraryState.aliasesByManga[it.mangaID].orEmpty(), needle) &&
-                applied.matchesTags(libraryState.tagsByManga[it.mangaID].orEmpty())
+                applied.matchesTags(libraryState.tagsByManga[it.mangaID].orEmpty()) &&
+                appliedAuthors.matchesAuthor(it.info.author)
         }.sortedCatalogue(sort, recent.orEmpty())
     }
 
@@ -132,11 +151,13 @@ fun AllMangasScreen(
                     .coerceAtLeast(1)
             },
         )
-    LaunchedEffect(tags, libraryState.isLoading, libraryState.hasMainFolder, libraryState.errorMessage) {
+    LaunchedEffect(tags, authors, libraryState.isLoading, libraryState.hasMainFolder, libraryState.errorMessage) {
         if (!libraryState.isLoading && libraryState.hasMainFolder && libraryState.errorMessage == null) {
-            val valid = applied.availableFilters(tags.toSet())
-            if (valid.size != applied.size) {
+            val valid = applied.availableFilters(tags.keys)
+            val validAuthors = appliedAuthors.availableFilters(authors.keys)
+            if (valid.size != applied.size || validAuthors.size != appliedAuthors.size) {
                 applied = HashMap(valid)
+                appliedAuthors = HashMap(validAuthors)
                 pagerState.requestScrollToPage(0)
             }
         }
@@ -175,17 +196,22 @@ fun AllMangasScreen(
                     }
                 },
             )
-            OrganizationOptions(tags, applied, sort, onSort = { mode ->
+            OrganizationOptions(tags, applied, authors, appliedAuthors, sort, onSort = { mode ->
                 if (mode != sort) {
                     pagerState.requestScrollToPage(0)
                     sort = mode
                 }
-            }) { selection ->
+            }, onApply = { selection ->
                 if (selection != applied) {
                     pagerState.requestScrollToPage(0)
                     applied = HashMap(selection)
                 }
-            }
+            }, onApplyAuthors = { selection ->
+                if (selection != appliedAuthors) {
+                    pagerState.requestScrollToPage(0)
+                    appliedAuthors = HashMap(selection)
+                }
+            })
 
             if (catalogue.isEmpty()) {
                 when {
@@ -196,7 +222,7 @@ fun AllMangasScreen(
                         }
                     }
                     else -> {
-                        val fallback = if (query.isNotBlank() || applied.isNotEmpty()) {
+                        val fallback = if (query.isNotBlank() || applied.isNotEmpty() || appliedAuthors.isNotEmpty()) {
                             "No manga match these filters."
                         } else {
                             "No manga found. Pull down to scan."
@@ -217,7 +243,7 @@ fun AllMangasScreen(
                         .fillMaxWidth()
                         .weight(1f),
             ) { page ->
-                val gridState = key(query, applied, sort) { rememberLazyGridState() }
+                val gridState = key(query, applied, appliedAuthors, sort) { rememberLazyGridState() }
                 val context = LocalContext.current
                 val entries =
                     remember(catalogue, page) {
@@ -246,11 +272,12 @@ fun AllMangasScreen(
                     }
                 } else {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(120.dp),
+                        columns = GridCells.Fixed(4),
                         state = gridState,
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 16.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         mangaGridItems(
                             mangas = loadedCards,
@@ -292,21 +319,26 @@ private fun Header(onBackClickEvent: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OrganizationOptions(
-    tags: List<String>,
+    tags: Map<String, String>,
     applied: Map<String, TagMode>,
+    authors: Map<String, String>,
+    appliedAuthors: Map<String, TagMode>,
     sort: MangaSort,
     onSort: (MangaSort) -> Unit,
     onApply: (Map<String, TagMode>) -> Unit,
+    onApplyAuthors: (Map<String, TagMode>) -> Unit,
 ) {
-    Row(
+    FlowRow(
         modifier = AllMangasStyle.options,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         SortMenu(sort, onSort)
 
-        TagFilter(tags, applied, onApply)
+        FilterMenu("Filter", "No tags available in this library.", tags, applied, onApply)
+        FilterMenu("Author", "No authors available in this library.", authors, appliedAuthors, onApplyAuthors)
     }
 }
 
@@ -316,10 +348,14 @@ private fun SortMenu(applied: MangaSort, onApply: (MangaSort) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(applied) }
     Box {
-        OutlinedButton(onClick = {
-            draft = applied
-            expanded = true
-        }) {
+        OutlinedButton(
+            onClick = {
+                draft = applied
+                expanded = true
+            },
+            shape = RectangleShape,
+            border = null,
+        ) {
             Text("Sort: ${applied.label} ▼")
         }
         DropdownMenu(
@@ -352,19 +388,25 @@ private fun SortMenu(applied: MangaSort, onApply: (MangaSort) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagFilter(
-    tags: List<String>,
+private fun FilterMenu(
+    title: String,
+    emptyMessage: String,
+    options: Map<String, String>,
     applied: Map<String, TagMode>,
     onApply: (Map<String, TagMode>) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf(applied) }
     Box {
-        OutlinedButton(onClick = {
-            draft = applied
-            expanded = true
-        }) {
-            Text(if (applied.isEmpty()) "Filter ▼" else "Filter (${applied.size}) ▼")
+        OutlinedButton(
+            onClick = {
+                draft = applied
+                expanded = true
+            },
+            shape = RectangleShape,
+            border = null,
+        ) {
+            Text(if (applied.isEmpty()) "$title ▼" else "$title (${applied.size}) ▼")
         }
         DropdownMenu(
             expanded = expanded,
@@ -372,8 +414,8 @@ private fun TagFilter(
             modifier = Modifier.width(320.dp),
         ) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                if (tags.isEmpty()) {
-                    Text("No tags available in this library.")
+                if (options.isEmpty()) {
+                    Text(emptyMessage)
                 } else {
                     Text("Tap to cycle: + Include, − Exclude, Clear")
                     FlowRow(
@@ -381,16 +423,16 @@ private fun TagFilter(
                             .verticalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        for (tag in tags) {
-                            val mode = draft[tag]
+                        for ((key, name) in options) {
+                            val mode = draft[key]
                             val label = when (mode) {
-                                TagMode.INCLUDE -> "+ $tag"
-                                TagMode.EXCLUDE -> "− $tag"
-                                null -> tag
+                                TagMode.INCLUDE -> "+ $name"
+                                TagMode.EXCLUDE -> "− $name"
+                                null -> name
                             }
                             FilterChip(
                                 selected = mode != null,
-                                onClick = { draft = draft.cycle(tag) },
+                                onClick = { draft = draft.cycle(key) },
                                 label = { Text(label) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = if (mode == TagMode.EXCLUDE) {

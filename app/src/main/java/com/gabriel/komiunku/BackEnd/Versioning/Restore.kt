@@ -8,7 +8,7 @@ import java.time.OffsetDateTime
 
 // ========== SNAPSHOTS ==========
 
-private fun VersionStore.snapshot(id: Long, book: LibraryBook, at: String): List<Delta> {
+internal fun VersionStore.snapshot(id: Long, book: LibraryBook, at: String): List<Delta> {
     fun field(name: String, values: List<String>?) = Delta(Field(id, name), null, values, at)
     val cover = book.cover?.let {
         val bytes = read(Uri.parse(it))
@@ -107,10 +107,24 @@ internal fun VersionStore.prepare() {
 
 // ========== RESTORATION ==========
 
-internal fun VersionStore.restore(target: Long, expected: List<Version>) {
+internal data class RestoreScope(val available: Set<Long>, val trashed: Set<Long>, val missing: Set<Long>)
+
+internal fun VersionStore.restoreScope(changes: List<Delta>): RestoreScope {
+    val repo = MangaRepository(context)
+    val ids = changes.map { it.key.id }.toSet()
+    val active = ids.filterTo(mutableSetOf()) { id ->
+        repo.location(id) != null && runCatching { live(id) }.isSuccess
+    }
+    val trashed = (ids - active).filterTo(mutableSetOf()) { repo.trashed(it) }
+    return RestoreScope(active, trashed, ids - active - trashed)
+}
+
+internal fun VersionStore.restore(target: Long, expected: List<Version>, confirmed: Set<Long>) {
     check(history == expected) { "History changed. Preview again." }
     val at = now()
-    val edits = rollback(history, target, at)
+    val changes = rollback(history, target, at)
+    check(restoreScope(changes).available == confirmed) { "Availability changed. Preview again." }
+    val edits = changes.filter { it.key.id in confirmed }
     require(history.size.toLong() > target)
     require(edits.isNotEmpty()) { "Already at the selected state." }
     verifyAssets(edits)

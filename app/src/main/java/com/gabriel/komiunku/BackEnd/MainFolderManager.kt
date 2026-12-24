@@ -19,6 +19,21 @@ object MainFolderManager {
 
     // ========== ACTIONS ==========
 
+    // The marker applies to every descendant, including versioned and standalone covers.
+    @Synchronized
+    internal fun ensureNoMedia(context: Context, root: Uri): String? {
+        return try {
+            val folder = checkNotNull(DocumentFile.fromTreeUri(context, root))
+            val marker = folder.findFile(".nomedia")
+                ?: folder.createFile("application/x-nomedia", ".nomedia")
+            check(marker != null && marker.isFile && marker.name == ".nomedia")
+            null
+        } catch (failure: Exception) {
+            android.util.Log.w("MainFolder", "Gallery exclusion unavailable", failure)
+            "Could not verify .nomedia. Covers may appear in Gallery."
+        }
+    }
+
     fun getOrCreateCBZDirectory(
         context: Context,
         mainFolderUri: Uri,

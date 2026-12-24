@@ -22,7 +22,11 @@ object MangaTable {
             LastOpenedPage INTEGER,
             ChapterCount INTEGER NOT NULL DEFAULT 1,
             AnonymousMode INTEGER NOT NULL DEFAULT 0
-                CHECK (AnonymousMode IN (0, 1))
+                CHECK (AnonymousMode IN (0, 1)),
+            IsTrashed INTEGER NOT NULL DEFAULT 0 CHECK (IsTrashed IN (0, 1)),
+            OriginalLocation TEXT,
+            OriginalParentUri TEXT,
+            OriginalFolderName TEXT
         )
     """
 

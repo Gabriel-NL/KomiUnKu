@@ -25,10 +25,11 @@ import androidx.compose.foundation.background
 fun MangaCard(
     mangaName: String,
     cover: ImageBitmap?,
+    modifier: Modifier = Modifier,
     onMangaCardClickEvent: () -> Unit
 ) {
     Box(
-        modifier = Style.card.clickable(
+        modifier = modifier.then(Style.card).clickable(
             onClick = onMangaCardClickEvent
         )
     ) {
@@ -64,7 +65,6 @@ fun MangaCard(
 private object Style {
 
     val card = Modifier
-        .width(120.dp)
         .aspectRatio(2f / 3f)
         .clip(RoundedCornerShape(12.dp))
 

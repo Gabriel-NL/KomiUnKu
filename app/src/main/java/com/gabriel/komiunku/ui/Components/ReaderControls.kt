@@ -20,6 +20,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun BoxScope.ReaderControls(
+    readOnly: Boolean = false,
     title: String,
     chapter: String,
     index: Int,
@@ -43,7 +44,7 @@ fun BoxScope.ReaderControls(
                 Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("Chapter $chapter", style = MaterialTheme.typography.bodySmall)
             }
-            Box {
+            if (readOnly) { Text("Bin · Read only") } else {
                 ReaderButton("⋮", "Reader menu") { menu = true }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     for (name in listOf("Reading mode", "Image scaling", "Reader settings")) {
@@ -94,7 +95,7 @@ fun BoxScope.ReaderControls(
         }
     }
 
-    panel?.let { name ->
+    panel?.takeUnless { readOnly }?.let { name ->
         AlertDialog(
             onDismissRequest = { panel = null },
             title = { Text(name) },

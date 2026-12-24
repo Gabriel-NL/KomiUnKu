@@ -34,6 +34,7 @@ import kotlinx.coroutines.*
 
 @Composable
 fun ReaderScreen(
+    readOnly: Boolean = false,
     mangaID: Long,
     title: String,
     chapter: ChapterData,
@@ -81,7 +82,7 @@ fun ReaderScreen(
                         archive = cache
                     }
                     snapshotFlow { displayed }.collect { number ->
-                        if (number > 0) {
+                        if (!readOnly && number > 0) {
                             repository.updateReadingProgress(
                                 mangaID = mangaID,
                                 chapterID = chapter.chapterID,
@@ -110,7 +111,7 @@ fun ReaderScreen(
         } else if (file == null) {
             CircularProgressIndicator()
         } else {
-            coverIndex?.let { selected ->
+            coverIndex?.takeUnless { readOnly }?.let { selected ->
                 CoverDialog(
                     archive = file,
                     entry = entries[selected],
@@ -133,15 +134,18 @@ fun ReaderScreen(
                 ) { index, seek ->
                     if (visible) {
                         ReaderControls(
+                            readOnly = readOnly,
                             title = title,
                             chapter = chapter.chapterNumber,
                             index = index,
                             count = entries.size,
-                            onChooseCover = { coverIndex = index },
+                            onChooseCover = { if (!readOnly) { coverIndex = index } },
                             options = options,
                             onOptions = {
-                                preferences.save(it)
-                                options = it
+                                if (!readOnly) {
+                                    preferences.save(it)
+                                    options = it
+                                }
                             },
                             onBack = onBackClickEvent,
                             onSeek = seek,

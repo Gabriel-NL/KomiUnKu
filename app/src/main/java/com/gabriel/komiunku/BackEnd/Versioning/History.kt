@@ -69,7 +69,14 @@ internal fun timeline(reports: List<Report>): List<Version> {
 
 internal fun rollback(records: List<Version>, target: Long, at: String): List<Delta> {
     require(target in 0..records.size.toLong())
-    return squash(records.drop(target.toInt()).flatMap { it.changes }.asReversed().map {
+    val retired = records.flatMap { it.changes }.mapNotNull { change ->
+        change.key.name.removePrefix("Merge:").takeIf { change.key.name.startsWith("Merge:") }
+            ?.substringBefore(':')?.toLongOrNull()
+    }.toSet()
+    val reversible = records.drop(target.toInt()).flatMap { it.changes }.filter {
+        !it.key.name.startsWith("Merge:") && !it.key.name.startsWith("Import:") && it.key.id !in retired
+    }
+    return squash(reversible.asReversed().map {
         Delta(it.key, it.after, it.before, at)
     })
 }

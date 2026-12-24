@@ -38,7 +38,7 @@ fun ViewAllCard(onViewAllClickEvent: () -> Unit) {
 private object ViewAllCardStyle {
     val card =
         Modifier
-            .width(120.dp)
+            .fillMaxWidth()
             .aspectRatio(2f / 3f)
             .clip(RoundedCornerShape(12.dp))
             .background(Color.Gray.copy(alpha = 0.3f))

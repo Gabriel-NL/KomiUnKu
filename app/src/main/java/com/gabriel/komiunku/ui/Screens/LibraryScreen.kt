@@ -1,4 +1,10 @@
 package com.gabriel.komiunku.ui.Screens
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import java.time.Duration
+import java.time.ZonedDateTime
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -46,8 +52,18 @@ fun LibraryScreen(
 
     LaunchedEffect(Unit) {
         libraryViewModel.loadLibrary(context)
-        if (!libraryState.isLoading && !libraryState.isRefreshing) {
-            libraryViewModel.refreshReadingHistory(context.applicationContext)
+    }
+
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, libraryViewModel) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                libraryViewModel.refreshReadingHistory(context.applicationContext)
+                libraryViewModel.refreshSections(context.applicationContext)
+                val now = ZonedDateTime.now()
+                val next = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
+                delay(Duration.between(now, next).toMillis().coerceAtLeast(1000L))
+            }
         }
     }
 
@@ -76,7 +92,9 @@ fun LibraryScreen(
                 LibraryContent(
                     error = libraryState.errorMessage,
                     continueReading = libraryState.continueReading,
-                    allMangas = libraryState.mangas,
+                    suggestions = libraryState.mangas,
+                    longestUnread = libraryState.longestUnread,
+                    oldestUpdates = libraryState.oldestUpdates,
                     onViewAllClickEvent = onViewAllClickEvent,
                     onMangaCardClickEvent = onMangaCardClickEvent,
                 )
@@ -89,7 +107,9 @@ fun LibraryScreen(
 private fun LibraryContent(
     error: String?,
     continueReading: List<MangaCardData>,
-    allMangas: List<MangaCardData> = emptyList(),
+    suggestions: List<MangaCardData>,
+    longestUnread: List<MangaCardData>,
+    oldestUpdates: List<MangaCardData>,
     onViewAllClickEvent: () -> Unit = {},
     onMangaCardClickEvent: (Long) -> Unit,
 ) {
@@ -98,6 +118,7 @@ private fun LibraryContent(
         modifier = LibraryStyle.container,
         contentPadding = LibraryStyle.padding,
         verticalArrangement = LibraryStyle.spacing,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (error != null) {
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -111,10 +132,7 @@ private fun LibraryContent(
                 text = "Continue Reading",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                modifier =
-                    LibraryStyle.heading.clickable(
-                        onClick = onViewAllClickEvent,
-                    ),
+                modifier = Modifier.clickable(onClick = onViewAllClickEvent),
             )
         }
 
@@ -133,17 +151,34 @@ private fun LibraryContent(
                 )
             }
         }
-        allMangasSection(
-            mangas = allMangas,
+        suggestionsSection(
+            mangas = suggestions,
             onMangaCardClickEvent = onMangaCardClickEvent,
             onSeeAllClickEvent = onViewAllClickEvent,
         )
+        for ((title, cards) in listOf(
+            "Longest Unread" to longestUnread,
+            "Oldest Updates" to oldestUpdates,
+        )) {
+            if (cards.isNotEmpty()) {
+                item(key = title, span = { GridItemSpan(maxLineSpan) }) {
+                    Column(verticalArrangement = LibraryStyle.spacing) {
+                        Text(
+                            text = title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        MangaRow(cards, onMangaCardClickEvent)
+                    }
+                }
+            }
+        }
     }
 }
 
 // ========== COMPONENTS ==========
 
-private fun LazyGridScope.allMangasSection(
+private fun LazyGridScope.suggestionsSection(
     mangas: List<MangaCardData>,
     onMangaCardClickEvent: (Long) -> Unit,
     onSeeAllClickEvent: () -> Unit,
@@ -152,10 +187,9 @@ private fun LazyGridScope.allMangasSection(
         span = { GridItemSpan(maxLineSpan) },
     ) {
         Text(
-            text = "All mangas",
+            text = "Suggestions",
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
-            modifier = LibraryStyle.heading,
         )
     }
 
@@ -181,22 +215,11 @@ private fun LazyGridScope.allMangasSection(
 private object LibraryStyle {
     val container = Modifier.fillMaxSize()
 
-    val columns =
-        GridCells.Adaptive(
-            minSize = 120.dp,
-        )
-
-    val padding =
-        PaddingValues(
-            vertical = 16.dp,
-        )
+    val columns = GridCells.Fixed(4)
+    val padding = PaddingValues(horizontal = 12.dp, vertical = 16.dp)
 
     val spacing = Arrangement.spacedBy(12.dp)
 
-    val heading =
-        Modifier.padding(
-            horizontal = 16.dp,
-        )
     val seeAllButton =
         Modifier
             .fillMaxWidth()

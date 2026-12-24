@@ -27,7 +27,10 @@ class VersionJob : JobService() {
         private suspend fun checkPeriods(context: Context) {
             try {
                 VersionStore.lock.withLock {
-                    AppSettings.getMainFolder(context)?.let { VersionStore(context, it).prepare() }
+                    AppSettings.getMainFolder(context)?.let {
+                        com.gabriel.komiunku.BackEnd.MergeJournal(context, it).recover()
+                        VersionStore(context, it).prepare()
+                    }
                 }
             } catch (failure: Exception) {
                 android.util.Log.w("VersionJob", "History check deferred", failure)

@@ -2,6 +2,8 @@ package com.gabriel.komiunku
 
 import com.gabriel.komiunku.BackEnd.ComicLibrary
 import com.gabriel.komiunku.ui.Screens.TagMode
+import com.gabriel.komiunku.ui.Screens.authorOptions
+import com.gabriel.komiunku.ui.Screens.matchesAuthor
 import com.gabriel.komiunku.ui.Screens.availableFilters
 import com.gabriel.komiunku.ui.Screens.cycle
 import com.gabriel.komiunku.ui.Screens.matchesTags
@@ -12,6 +14,29 @@ import com.gabriel.komiunku.ui.Screens.searchKey
 import com.gabriel.komiunku.ui.Screens.similarity
 
 class TagFilterTest {
+    @Test
+    fun authorOptionsIgnoreCaseAndBlanksAndKeepOriginalSpelling() {
+        val authors = authorOptions(listOf(" Zoe ", "alice", " ", "ALICE", "Zoe"))
+        assertEquals(listOf("alice", "Zoe"), authors.values.toList())
+        assertEquals(setOf("alice", "zoe"), authors.keys)
+    }
+
+    @Test
+    fun anyIncludedAuthorMatchesAndExclusionsWorkIndependently() {
+        val selection = mapOf("a" to TagMode.INCLUDE, "b" to TagMode.INCLUDE, "c" to TagMode.EXCLUDE)
+        assertTrue(selection.matchesAuthor(" A "))
+        assertTrue(selection.matchesAuthor("b"))
+        assertFalse(selection.matchesAuthor("C"))
+        assertFalse(selection.matchesAuthor("d"))
+        assertFalse(selection.matchesAuthor(""))
+
+        val remaining = selection.availableFilters(setOf("c", "d"))
+        assertTrue(remaining.matchesAuthor("d"))
+        assertTrue(remaining.matchesAuthor(""))
+        assertFalse(remaining.matchesAuthor("c"))
+        assertTrue(remaining.cycle("c").matchesAuthor("C"))
+    }
+
     @Test
     fun removingLastUseOfTagClearsOnlyItsFilter() {
         val selection = mapOf("adventure" to TagMode.INCLUDE, "drama" to TagMode.EXCLUDE)

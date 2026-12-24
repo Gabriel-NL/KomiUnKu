@@ -52,6 +52,9 @@ enum class ChapterSortOrder {
 
 @Composable
 fun MangaDetailsScreen(
+    binEntry: com.gabriel.komiunku.ui.ViewModels.MangaCatalogueEntry? = null,
+    onBinned: (Long) -> Unit = {},
+    onMerged: (Long) -> Unit,
     mangaID: Long,
     onBackClickEvent: () -> Unit,
     onSuggestion: (Long) -> Unit,
@@ -64,7 +67,10 @@ fun MangaDetailsScreen(
     val libraryState by libraryViewModel.state
         .collectAsStateWithLifecycle()
 
-    val entry = libraryState.catalogue.firstOrNull { it.mangaID == mangaID }
+    val entry = binEntry ?: libraryState.catalogue.firstOrNull { it.mangaID == mangaID }
+    val transfers = com.gabriel.komiunku.ui.Components.transferActions(
+        mangaID, entry?.mangaName ?: "Manga", libraryViewModel,
+    )
     val cached = libraryState.mangas.firstOrNull { it.mangaID == mangaID }
         ?: libraryState.continueReading.firstOrNull { it.mangaID == mangaID }
     var loaded by remember(entry) { mutableStateOf<MangaCardData?>(null) }
@@ -96,6 +102,7 @@ fun MangaDetailsScreen(
     var anonymous by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf(emptyList<MangaCardData>()) }
     LaunchedEffect(libraryState.catalogue, libraryState.tagsByManga, mangaID) {
+        if (binEntry != null) { return@LaunchedEffect }
         val tags = libraryState.tagsByManga
         val current = tags[mangaID].orEmpty()
         val matches = libraryState.catalogue.filter { it.mangaID != mangaID }
@@ -110,7 +117,7 @@ fun MangaDetailsScreen(
     var chapterError by remember(mangaID) { mutableStateOf<String?>(null) }
 
     fun perform(fromPull: Boolean = false, action: suspend () -> Unit) {
-        if (busy) { return }
+        if (busy || binEntry != null) { return }
         busy = true
         pulling = fromPull
         message = null
@@ -171,6 +178,7 @@ fun MangaDetailsScreen(
     if (chapter != null) {
         key(mangaID, chapter.chapterID) {
             ReaderScreen(
+                readOnly = binEntry != null,
                 mangaID = mangaID,
                 title = manga?.mangaName ?: "Reader",
                 chapter = chapter,
@@ -202,6 +210,20 @@ fun MangaDetailsScreen(
                 showInfo = false
             }
         }
+    }
+    var merging by remember(mangaID) { mutableStateOf(false) }
+    if (merging && entry != null) {
+        com.gabriel.komiunku.ui.Components.AddMangaChapterDialog(
+            entry, libraryState.catalogue, libraryViewModel,
+            onDismiss = { merging = false },
+            onMerge = { preview, options ->
+                merging = false
+                perform {
+                    libraryViewModel.merge(context, preview, options)
+                    onMerged(preview.source.id)
+                }
+            },
+        )
     }
     if (clear) {
         AlertDialog(
@@ -296,7 +318,7 @@ fun MangaDetailsScreen(
 
     RefreshSurface(
         refreshing = pulling,
-        enabled = entry != null && !busy && !libraryState.isLoading && !libraryState.isRefreshing,
+        enabled = binEntry == null && entry != null && !busy && !libraryState.isLoading && !libraryState.isRefreshing,
         onRefresh = {
             perform(fromPull = true) {
                 libraryViewModel.refresh(context, mangaID)
@@ -306,7 +328,17 @@ fun MangaDetailsScreen(
         Column(
             modifier = DetailsStyle.container,
         ) {
+            if (binEntry != null) { Text("In bin · Read only") }
             DetailsHeader(
+                transfers = transfers,
+                readOnly = binEntry != null,
+                onBin = {
+                    perform {
+                        libraryViewModel.storage(context, true) { move(mangaID) }
+                        onBinned(mangaID)
+                    }
+                },
+                onMerge = { merging = true },
                 onBackClickEvent = onBackClickEvent,
                 anonymous = anonymous,
                 onEdit = {
@@ -343,12 +375,12 @@ fun MangaDetailsScreen(
                     alternativeNames = alternativeNames,
                     description = entry?.description,
                     info = entry?.info ?: PublicationInfo(),
-                    suggestions = suggestions,
+                    suggestions = if (binEntry == null) { suggestions } else { emptyList() },
                     onSuggestion = onSuggestion,
-                    onMark = { chapterID, read ->
+                    onMark = if (binEntry != null) { null } else { { chapterID, read ->
                         perform { withContext(Dispatchers.IO) { repository.markChapter(mangaID, chapterID, read) } }
-                    },
-                    onManageNamesEvent = openNames,
+                    } },
+                    onManageNamesEvent = if (binEntry == null) { openNames } else { null },
                 ) { target ->
                     if (!busy) {
                         activePage = target.page
@@ -377,8 +409,8 @@ private fun MangaDetailsContent(
     info: PublicationInfo,
     suggestions: List<MangaCardData>,
     onSuggestion: (Long) -> Unit,
-    onMark: (Int, Boolean) -> Unit,
-    onManageNamesEvent: () -> Unit,
+    onMark: ((Int, Boolean) -> Unit)?,
+    onManageNamesEvent: (() -> Unit)?,
     onRead: (ReadingTarget) -> Unit,
 ) {
     Column(
@@ -413,6 +445,10 @@ private fun MangaDetailsContent(
 
 @Composable
 private fun DetailsHeader(
+    transfers: Triple<() -> Unit, () -> Unit, () -> Unit>,
+    readOnly: Boolean,
+    onBin: () -> Unit,
+    onMerge: () -> Unit,
     onBackClickEvent: () -> Unit,
     canEditMetadata: Boolean,
     anonymous: Boolean,
@@ -448,6 +484,7 @@ private fun DetailsHeader(
 
         Box {
             IconButton(
+                enabled = !readOnly,
                 onClick = {
                     menuExpanded = true
                 },
@@ -492,6 +529,34 @@ private fun DetailsHeader(
                 )
 
                 DropdownMenuItem(
+                    text = { Text("Import data") },
+                    enabled = canEditMetadata,
+                    onClick = { menuExpanded = false; transfers.first() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Export data") },
+                    enabled = canEditMetadata,
+                    onClick = { menuExpanded = false; transfers.second() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Restore import backup") },
+                    enabled = canEditMetadata,
+                    onClick = { menuExpanded = false; transfers.third() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Move to bin") },
+                    enabled = canEditMetadata,
+                    onClick = { menuExpanded = false; onBin() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Add manga as chapter") },
+                    enabled = canEditMetadata,
+                    onClick = {
+                        menuExpanded = false
+                        onMerge()
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text("Clear reading history") },
                     onClick = {
                         menuExpanded = false
@@ -528,7 +593,7 @@ private fun MangaInformation(
     info: PublicationInfo,
     chapterCount: Int,
     alternativeNames: List<String>,
-    onManageNamesEvent: () -> Unit,
+    onManageNamesEvent: (() -> Unit)?,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -557,7 +622,7 @@ private fun MangaInformation(
 
             val aliasCount = alternativeNames.count { it != manga.mangaName }
             if (aliasCount > 0) {
-                TextButton(onClick = onManageNamesEvent) {
+                TextButton(enabled = onManageNamesEvent != null, onClick = { onManageNamesEvent?.invoke() }) {
                     Text("View alternative names ($aliasCount)")
                 }
             }
@@ -656,7 +721,7 @@ private fun ReadingControls(plan: ReadingPlan, onRead: (ReadingTarget) -> Unit) 
 private fun ChaptersSection(
     plan: ReadingPlan,
     chaptersPerPage: Int,
-    onMark: (Int, Boolean) -> Unit,
+    onMark: ((Int, Boolean) -> Unit)?,
     onRead: (ReadingTarget) -> Unit,
 ) {
     var sortOrder by rememberSaveable {

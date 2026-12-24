@@ -1,6 +1,7 @@
 package com.gabriel.komiunku.ui
 
 import androidx.compose.foundation.layout.*
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -36,6 +37,13 @@ fun MainScreen() {
     }
     var comparisonLibrary by rememberSaveable { mutableStateOf("") }
     var previous by rememberSaveable { mutableStateOf(longArrayOf()) }
+    var undo by remember { mutableStateOf<Long?>(null) }
+    val library = viewModel<com.gabriel.komiunku.ui.ViewModels.LibraryViewModel>()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(undo) {
+        if (undo != null) { kotlinx.coroutines.delay(5000); undo = null }
+    }
     val screenStates = rememberSaveableStateHolder()
     val openDetails: (Long) -> Unit = { mangaID ->
         detailsOrigin = currentSubScreen
@@ -98,7 +106,15 @@ fun MainScreen() {
                     if (mangaID != null) {
                         key(mangaID) {
                             MangaDetailsScreen(
+                                onBinned = { id ->
+                                    undo = id
+                                    previous = longArrayOf()
+                                    selectedMangaID = null
+                                    currentSubScreen = detailsOrigin
+                                    detailsOrigin = null
+                                },
                                 mangaID = mangaID,
+                                onMerged = { removed -> previous = previous.filterNot { it == removed }.toLongArray() },
                                 onSuggestion = { next ->
                                     previous = previous + mangaID
                                     selectedMangaID = next
@@ -136,6 +152,20 @@ fun MainScreen() {
                         )
                     }
                 }
+            }
+            undo?.let { id ->
+                Snackbar(Modifier.align(Alignment.BottomCenter), action = {
+                    TextButton(onClick = {
+                        undo = null
+                        scope.launch {
+                            try {
+                                library.storage(context, true) { move(id, list().single { it.id == id }) }
+                            } catch (failure: Exception) {
+                                android.widget.Toast.makeText(context, failure.message, android.widget.Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }) { Text("Undo") }
+                }) { Text("Moved to bin") }
             }
         }
     }

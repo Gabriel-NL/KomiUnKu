@@ -31,6 +31,7 @@ fun SettingsScreen() {
                 .verticalScroll(rememberScrollState()),
     ) {
         MainFolderSection()
+        com.gabriel.komiunku.ui.Components.BinSection()
         ConstantsSection()
         com.gabriel.komiunku.ui.Components.VersioningSection()
     }
@@ -87,12 +88,10 @@ private fun ConstantsSection() {
             val label =
                 when (setting) {
                     DisplaySetting.CONTINUE_READING_LIMIT -> {
-                        "Continue Reading limit"
+                        "Library row limit"
                     }
 
-                    DisplaySetting.ALL_MANGAS_LIMIT -> {
-                        "All Mangas display limit"
-                    }
+                    DisplaySetting.SUGGESTIONS_LIMIT -> "Suggestions limit"
 
                     DisplaySetting.CHAPTERS_PER_PAGE -> {
                         "Chapters per page"
@@ -102,6 +101,8 @@ private fun ConstantsSection() {
             NumericSetting(
                 label = label,
                 value = settings.getValue(setting),
+                step = setting.step,
+                minimum = setting.minimum,
                 onValueChangedEvent = { newValue ->
                     updateSetting(setting, newValue)
                 },
@@ -245,6 +246,14 @@ private fun MainFolderSection() {
                     scanOutput = ""
                     hasScanResults = false
                     exportMessage = ""
+                    scope.launch {
+                        val warning = withContext(Dispatchers.IO) {
+                            MainFolderManager.ensureNoMedia(context, directoryUri)
+                        }
+                        if (mainFolder == directoryUri && warning != null) {
+                            exportMessage = warning
+                        }
+                    }
                 },
             )
         }

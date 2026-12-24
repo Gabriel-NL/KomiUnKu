@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 fun NumericSetting(
     label: String,
     value: Int,
+    step: Int = 1,
+    minimum: Int = step,
     onValueChangedEvent: (Int) -> Unit,
 ) {
     Row(
@@ -27,9 +29,9 @@ fun NumericSetting(
 
         TextButton(
             onClick = {
-                onValueChangedEvent(value - 1)
+                onValueChangedEvent(value - step)
             },
-            enabled = value > 1,
+            enabled = value - step >= minimum,
         ) {
             Text("−")
         }
@@ -42,9 +44,9 @@ fun NumericSetting(
 
         TextButton(
             onClick = {
-                onValueChangedEvent(value + 1)
+                onValueChangedEvent(value + step)
             },
-            enabled = value < Int.MAX_VALUE,
+            enabled = value <= Int.MAX_VALUE - step,
         ) {
             Text("+")
         }

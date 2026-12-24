@@ -41,7 +41,7 @@ class MangaRepository(
             val changed = db.update(
                 MangaTable.TABLE_NAME,
                 values,
-                "MangaID = ? AND AnonymousMode = 0",
+                "MangaID = ? AND AnonymousMode = 0 AND IsTrashed = 0",
                 arrayOf(mangaID.toString()),
             )
             if (completed && changed == 1) {
@@ -50,6 +50,69 @@ class MangaRepository(
                     arrayOf<Any>(mangaID, chapterID),
                 )
             }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ========== PERMANENT MERGE ==========
+
+    internal fun nextChapterID(id: Long): Int =
+        databaseManager.readableDatabase.rawQuery(
+            "SELECT COALESCE(MAX(ChapterID), 0) FROM MangaChapter WHERE MangaID = ?",
+            arrayOf(id.toString()),
+        ).use {
+            check(it.moveToFirst())
+            Math.addExact(it.getInt(0), 1)
+        }
+
+    internal fun mergeCommitted(token: String): Boolean {
+        val db = databaseManager.writableDatabase
+        db.execSQL("CREATE TABLE IF NOT EXISTS CompletedMerge (Token TEXT PRIMARY KEY)")
+        return db.rawQuery("SELECT 1 FROM CompletedMerge WHERE Token = ?", arrayOf(token)).use {
+            it.moveToFirst()
+        }
+    }
+
+    internal fun merge(
+        token: String, destination: Long, original: String, book: LibraryBook,
+        source: Long, sourceBook: LibraryBook, chapter: Int, transfer: Boolean,
+    ) {
+        check(destination != source && !mergeCommitted(token))
+        val db = databaseManager.writableDatabase
+        db.beginTransaction()
+        try {
+            check(findMangaID(db, sourceBook.location) == source)
+            check(nextChapterID(destination) == chapter)
+            val key = arrayOf(source.toString())
+            val oldChapter = sourceBook.chapters.single().id
+            // Nested registration participates in the outer SQLite transaction.
+            getOrRegisterManga(book, destination, original)
+            if (transfer) {
+                db.execSQL(
+                    """UPDATE MangaChapter SET IsRead = (
+                        SELECT IsRead FROM MangaChapter WHERE MangaID = ? AND ChapterID = ?
+                    ) WHERE MangaID = ? AND ChapterID = ?""",
+                    arrayOf<Any>(source, oldChapter, destination, chapter),
+                )
+                db.rawQuery(
+                    "SELECT DateLastOpened, LastOpenedPage, LastOpenedChapter FROM Manga WHERE MangaID = ?", key,
+                ).use { cursor ->
+                    check(cursor.moveToFirst())
+                    if (!cursor.isNull(0) && cursor.getInt(2) == oldChapter) {
+                        val date = cursor.getLong(0)
+                        db.execSQL(
+                            """UPDATE Manga SET DateLastOpened = ?, LastOpenedPage = ?, LastOpenedChapter = ?
+                               WHERE MangaID = ? AND (DateLastOpened IS NULL OR DateLastOpened < ?)""",
+                            arrayOf<Any>(date, cursor.getInt(1).coerceAtLeast(1), chapter, destination, date),
+                        )
+                    }
+                }
+            }
+            db.execSQL("INSERT OR IGNORE INTO RetiredManga VALUES (?)", arrayOf(source))
+            check(db.delete("Manga", "MangaID = ?", key) == 1)
+            db.execSQL("INSERT INTO CompletedMerge VALUES (?)", arrayOf(token))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
@@ -68,11 +131,12 @@ class MangaRepository(
         db.beginTransaction()
         try {
             val existing = findMangaID(db, previousLocation)
+            check(existing == null || location(existing) != null) { "Restore this manga from the bin first." }
             if (expectedID != null) {
                 check(existing == expectedID) { "The manga location changed. Refresh the library." }
             }
             val preferred = book.folderID?.takeIf { id ->
-                db.rawQuery("SELECT 1 FROM Manga WHERE MangaID = ?", arrayOf(id.toString()))
+                db.rawQuery("SELECT 1 FROM Manga WHERE MangaID = ? UNION SELECT 1 FROM RetiredManga WHERE MangaID=?", arrayOf(id.toString(), id.toString()))
                     .use { !it.moveToFirst() }
             }
             val id = existing ?: preferred ?: generateMangaID(db)
@@ -162,7 +226,7 @@ class MangaRepository(
     fun setAnonymous(id: Long, enabled: Boolean) {
         val values = ContentValues().apply { put("AnonymousMode", enabled) }
         check(databaseManager.writableDatabase.update("Manga", values,
-            "MangaID = ?", arrayOf(id.toString())) == 1)
+            "MangaID = ? AND IsTrashed = 0", arrayOf(id.toString())) == 1)
     }
 
     fun clearHistory(id: Long, resetChapters: Boolean) {
@@ -174,7 +238,7 @@ class MangaRepository(
                 putNull("LastOpenedPage")
                 putNull("DateLastOpened")
             }
-            check(db.update("Manga", values, "MangaID = ?", arrayOf(id.toString())) == 1)
+            check(db.update("Manga", values, "MangaID = ? AND IsTrashed = 0", arrayOf(id.toString())) == 1)
             if (resetChapters) {
                 db.execSQL("UPDATE MangaChapter SET IsRead = 0 WHERE MangaID = ?", arrayOf(id))
             }
@@ -187,7 +251,7 @@ class MangaRepository(
     fun markChapter(id: Long, chapter: Int, read: Boolean) {
         val values = ContentValues().apply { put("IsRead", read) }
         check(databaseManager.writableDatabase.update("MangaChapter", values,
-            "MangaID = ? AND ChapterID = ? AND ReadingOrder > 0",
+            "MangaID = ? AND ChapterID = ? AND ReadingOrder > 0 AND MangaID IN (SELECT MangaID FROM Manga WHERE IsTrashed=0)",
             arrayOf(id.toString(), chapter.toString())) == 1)
     }
 
@@ -219,8 +283,12 @@ class MangaRepository(
         "SELECT DateLastUpdated FROM Manga WHERE MangaID = ?", arrayOf(id.toString()),
     ).use { if (it.moveToFirst()) { it.getLong(0) } else { 0L } }
 
+    internal fun trashed(id: Long) = databaseManager.readableDatabase.rawQuery(
+        "SELECT 1 FROM Manga WHERE MangaID=? AND IsTrashed=1", arrayOf(id.toString()),
+    ).use { it.moveToFirst() }
+
     fun location(id: Long): String? = databaseManager.readableDatabase.rawQuery(
-        "SELECT MangaFileLocation FROM Manga WHERE MangaID = ?", arrayOf(id.toString()),
+        "SELECT MangaFileLocation FROM Manga WHERE MangaID = ? AND IsTrashed=0", arrayOf(id.toString()),
     ).use { if (it.moveToFirst()) { it.getString(0) } else { null } }
 
     fun registeredID(location: String) = findMangaID(databaseManager.readableDatabase, location)
@@ -302,6 +370,27 @@ class MangaRepository(
         }
     }
 
+    data class ShelfDates(
+        val opened: Long?,
+        val updated: Long?,
+        val anonymous: Boolean,
+    )
+
+    fun shelfDates(): Map<Long, ShelfDates> = buildMap {
+        val sql = "SELECT MangaID, DateLastOpened, DateLastUpdated, AnonymousMode FROM Manga WHERE IsTrashed=0"
+        databaseManager.readableDatabase.rawQuery(sql, null).use { rows ->
+            while (rows.moveToNext()) {
+                put(
+                    rows.getLong(0),
+                    ShelfDates(
+                        opened = rows.getLong(1).takeIf { !rows.isNull(1) && it > 0L },
+                        updated = rows.getLong(2).takeIf { !rows.isNull(2) && it > 0L },
+                        anonymous = rows.getInt(3) != 0,
+                    ),
+                )
+            }
+        }
+    }
     fun getReadingHistory(limit: Int, catalogueIDs: Set<Long>): List<Long> {
         require(limit >= 0)
 
@@ -312,7 +401,7 @@ class MangaRepository(
         val query = """
         SELECT MangaID
         FROM Manga
-        WHERE DateLastOpened IS NOT NULL AND AnonymousMode = 0
+        WHERE DateLastOpened IS NOT NULL AND AnonymousMode = 0 AND IsTrashed=0
         ORDER BY DateLastOpened DESC, MangaID DESC
     """
 
@@ -404,7 +493,7 @@ class MangaRepository(
 
             val query = """
                 SELECT 1
-                FROM Manga
+                FROM (SELECT MangaID FROM Manga UNION ALL SELECT MangaID FROM RetiredManga)
                 WHERE MangaID = ?
                 LIMIT 1
             """

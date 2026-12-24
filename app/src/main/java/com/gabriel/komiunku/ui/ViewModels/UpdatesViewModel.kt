@@ -58,11 +58,11 @@ internal class UpdatesViewModel(
                     val source = VersionStore.lock.withLock { VersionStore(app, root) }
                     val versions = source.history
                     val titles = entries.associate { it.mangaID to it.mangaName }
-                    val all = localRows(source.library, versions, titles, emptySet())
+                    val all = localRows(source.library, versions, titles, emptySet()).filter { it.mangaID in titles }
                     fun hidden(key: String) = prefs.getStringSet(key, emptySet()).orEmpty().toSet()
                     val tokens = all.flatMap { hidden(it.key) }.toSet()
-                    val local = localRows(source.library, versions, titles, tokens)
-                    val online = onlineRows(source.library, releases(), titles, ::hidden)
+                    val local = localRows(source.library, versions, titles, tokens).filter { it.mangaID in titles }
+                    val online = onlineRows(source.library, releases(), titles, ::hidden).filter { it.mangaID in titles }
                     Triple(source, all.associateBy { it.mangaID }, local + online)
                 }
                 if (AppSettings.getMainFolder(app) != root) { return@launch }

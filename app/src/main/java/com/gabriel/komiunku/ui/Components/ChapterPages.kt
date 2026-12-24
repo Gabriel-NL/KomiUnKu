@@ -19,7 +19,7 @@ fun ChapterPages(
     plan: ReadingPlan,
     chaptersPerPage: Int,
     newest: Boolean,
-    onMark: (Int, Boolean) -> Unit,
+    onMark: ((Int, Boolean) -> Unit)?,
     onRead: (ReadingTarget) -> Unit,
 ) {
     val count = plan.pageCount(chaptersPerPage)
@@ -42,8 +42,8 @@ fun ChapterPages(
                             .padding(horizontal = 8.dp, vertical = 14.dp),
                     ) {
                         Text("Chapter ${chapter.chapterNumber}", Modifier.weight(1f))
-                        TextButton(onClick = { onMark(chapter.chapterID, !chapter.isRead) }) {
-                            Text(if (chapter.isRead) { "Read - undo" } else { "Mark read" })
+                        if (onMark != null) { TextButton(onClick = { onMark(chapter.chapterID, !chapter.isRead) }) {
+                            Text(if (chapter.isRead) { "Read - undo" } else { "Mark read" }) }
                         }
                     }
                     HorizontalDivider()

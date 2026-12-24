@@ -39,6 +39,7 @@ fun VersioningSection(library: LibraryViewModel = viewModel()) {
                 store = withContext(Dispatchers.IO) {
                     VersionStore.lock.withLock {
                         val root = checkNotNull(AppSettings.getMainFolder(app)) { "Select a main folder first." }
+                        com.gabriel.komiunku.BackEnd.MergeJournal(app, root).recover()
                         val current = VersionStore(app, root)
                         current.prepare()
                         action(current)
@@ -150,6 +151,12 @@ fun VersioningSection(library: LibraryViewModel = viewModel()) {
 
     target?.let { id ->
         val edits = remember(current, id) { runCatching { rollback(history, id, current.now()) } }
+        val status by produceState<RestoreScope?>(null, current, id) {
+            value = withContext(Dispatchers.IO) {
+                VersionStore.lock.withLock { current.restoreScope(edits.getOrNull().orEmpty()) }
+            }
+        }
+        val available = status?.available.orEmpty()
         AlertDialog(
             onDismissRequest = { target = null },
             title = { Text("Preview version $id") },
@@ -158,6 +165,7 @@ fun VersioningSection(library: LibraryViewModel = viewModel()) {
                 Column {
                     Text(edits.exceptionOrNull()?.message ?: "${changes.size} changes across " +
                         "${changes.map { it.key.id }.distinct().size} manga. A backup will be saved first.")
+                    status?.let { Text("${available.size} available · ${it.trashed.size} in bin · ${it.missing.size} missing") }
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
                         items(changes) {
                             Text("#${it.key.id}  ${it.key.name}\n${it.before?.joinToString() ?: "Absent"}" +
@@ -172,7 +180,7 @@ fun VersioningSection(library: LibraryViewModel = viewModel()) {
                     dialog = ""
                     run {
                         check(it.root == current.root && it.library == current.library) { "Library changed." }
-                        it.restore(id, history)
+                        it.restore(id, history, available)
                     }
                     scope.launch {
                         snapshotFlow { busy }.first { !it }
@@ -181,7 +189,11 @@ fun VersioningSection(library: LibraryViewModel = viewModel()) {
                             library.loadLibrary(app, forceRefresh = true)
                         }
                     }
-                }, enabled = !edits.getOrNull().isNullOrEmpty()) { Text("Restore version") }
+                }, enabled = available.isNotEmpty()) {
+                    Text(if (status?.let { it.trashed.isEmpty() && it.missing.isEmpty() } == true) {
+                        "Restore version"
+                    } else { "Restore available" })
+                }
             },
             dismissButton = { TextButton({ target = null }) { Text("Cancel") } },
         )
